@@ -113,8 +113,17 @@ body { background: var(--table); overflow: hidden; font-family: 'Outfit', ui-rou
 #credits { right: max(18px, env(safe-area-inset-right, 0px)); max-width: calc(100vw - 36px); }
 #credits a { color: inherit; }
 #credits a:focus-visible { outline: 3px solid #e9a63a; outline-offset: 2px; }
-#hint { left: max(18px, env(safe-area-inset-left, 0px)); pointer-events: none; transition: opacity .8s; }
+#left { position: fixed; left: max(18px, env(safe-area-inset-left, 0px)); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 10px; align-items: center; z-index: 10; max-width: calc(100vw - 36px); flex-wrap: wrap-reverse; }
+#left .corner { position: static; }
+#hint { pointer-events: none; transition: opacity .8s; }
+#gauge { display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 14px; }
+#gauge span { margin-right: 6px; opacity: .8; }
+#gauge button { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 999px; padding: 6px 12px; cursor: pointer; min-height: 32px; }
+#gauge button:hover { background: rgba(244, 234, 214, .12); }
+#gauge button[aria-pressed=true] { background: #f4ead6; color: #2a1a12; font-weight: 600; }
+#gauge button:focus-visible { outline: 3px solid #e9a63a; outline-offset: 1px; }
 #hint.gone { opacity: 0; }
+@media (max-width: 1100px) { #hint { display: none; } }
 @media (max-width: 760px) { #credits { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); left: 18px; right: 18px; border-radius: 16px; } }
 #hits { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 #hits i { position: absolute; box-sizing: border-box; border: 1px solid #0f0; }
@@ -179,8 +188,11 @@ body { background: var(--table); overflow: hidden; font-family: 'Outfit', ui-rou
     </div>
   </div>
 </canvas>
-<p id="credits" class="corner">Data: <a href="https://opendata.swiss/de/dataset/ladestationen-fuer-elektroautos" target="_blank" rel="noopener">BFE charging stations</a> · map © <a href="https://www.swisstopo.admin.ch" target="_blank" rel="noopener">swisstopo</a> · <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> · <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> · <a href="https://thecatapi.com" target="_blank" rel="noopener">TheCatAPI</a></p>
-<p id="hint" class="corner">Click the map to move the search. Pull the loose thread to unravel.</p>
+<p id="credits" class="corner">Data: <a href="https://opendata.swiss/de/dataset/ladestationen-fuer-elektroautos" target="_blank" rel="noopener">BFE</a> · <a href="https://www.swisstopo.admin.ch" target="_blank" rel="noopener">swisstopo</a> · <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> · <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> · <a href="https://thecatapi.com" target="_blank" rel="noopener">TheCatAPI</a></p>
+<div id="left" class="corners">
+  <div id="gauge" class="corner" role="group" aria-label="Stitch size"><span>Stitches</span><button type="button" data-g="chunky">Chunky</button><button type="button" data-g="medium">Medium</button><button type="button" data-g="fine">Fine</button></div>
+  <p id="hint" class="corner">Click the map to search there. Pull the thread to unravel.</p>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://code.highcharts.com/11.4.8/highcharts.js"></script>
@@ -607,7 +619,25 @@ void main() { vec2 d = (gl_FragCoord.xy - uBlob.xy) / uBlob.z; float a = exp(-do
 'use strict';
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), page = $('page'), mount = $('mount'), card = $('card'), hint = $('hint');
-const COLS = 320, ROWS = 250, NST = COLS * ROWS, DW = 5, DH = 4;      // design px per stitch
+// The gauge: design px per stitch. The card is always 1600 x 1000 design px; a finer gauge knits it with more, smaller stitches.
+const GAUGES = { chunky: [5, 4], medium: [4, 3.125], fine: [3.2, 2.5] };
+let gaugeName = ((location.hash || '').match(/gauge=(\w+)/) || [])[1];
+if (!GAUGES[gaugeName]) { try { gaugeName = localStorage.getItem('knit-gauge'); } catch (e) { gaugeName = null; } }
+if (!GAUGES[gaugeName]) gaugeName = 'medium';
+const [DW, DH] = GAUGES[gaugeName];
+const COLS = Math.round(1600 / DW), ROWS = Math.round(1000 / DH), NST = COLS * ROWS;
+document.querySelectorAll('#gauge button').forEach((b) => {
+  b.setAttribute('aria-pressed', String(b.dataset.g === gaugeName));
+  // the stitch grid is fixed for the life of the page, so a new gauge means a fresh start
+  b.addEventListener('click', () => {
+    if (b.dataset.g === gaugeName) return;
+    let saved = false; try { localStorage.setItem('knit-gauge', b.dataset.g); saved = true; } catch (e) {}
+    const rest = (location.hash || '').replace(/^#/, '').split('&').filter((x) => x && !/^gauge=/.test(x));
+    if (!saved) rest.push('gauge=' + b.dataset.g);
+    history.replaceState(null, '', location.pathname + location.search + (rest.length ? '#' + rest.join('&') : ''));
+    location.reload();
+  });
+});
 const TABLE = 9;                                                         // design px per unit of the table and needles
 
 // the border pattern, one stitch per square (also in the plain fallback)
@@ -623,7 +653,7 @@ const TABLE = 9;                                                         // desi
     '.....11.....',
     '000000000000'];
   const sh = [[], []];
-  for (let y = 0; y < tile.length; y++) for (let x = 0; x < COLS; x++) { const c = tile[y][x % 12]; if (c !== '.') sh[+c].push(`${(x + 1) * DW}px ${y * DH}px 0 0`); }
+  for (let y = 0; y < tile.length; y++) for (let x = 0; x < 320; x++) { const c = tile[y][x % 12]; if (c !== '.') sh[+c].push(`${(x + 1) * 5}px ${y * 4}px 0 0`); }
   document.querySelectorAll('.band .p0').forEach((el) => { el.style.boxShadow = sh[0].join(','); });
   document.querySelectorAll('.band .p1').forEach((el) => { el.style.boxShadow = sh[1].join(','); });
 })();
@@ -651,7 +681,7 @@ if (!gl || (!HAS_SUB && !HAS_IMG)) {
     window.dispatchEvent(new Event('cardresize'));
   };
   addEventListener('resize', fit); fit();
-  $('unravel').disabled = true;
+  $('unravel').disabled = true; $('gauge').hidden = true;
   window.__knit = { flat: true };
   return;
 }
@@ -924,7 +954,7 @@ function layout() {
   const r = canvas.getBoundingClientRect();
   S.w = Math.max(1, r.width); S.h = Math.max(1, r.height);
   let ratio = Math.min(window.devicePixelRatio || 1, 2);
-  const maxPx = 4.4e6; if (S.w * S.h * ratio * ratio > maxPx) ratio = Math.sqrt(maxPx / (S.w * S.h));
+  const maxPx = 8.3e6; if (S.w * S.h * ratio * ratio > maxPx) ratio = Math.sqrt(maxPx / (S.w * S.h));
   S.ratio = ratio;
   const w = Math.round(S.w * ratio), h = Math.round(S.h * ratio);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -933,7 +963,7 @@ function layout() {
   S.cw = COLS * DW * S.z; S.ch = ROWS * DH * S.z; S.W = DW * S.z; S.H = DH * S.z; S.T = TABLE * S.z;
   S.cx = Math.round((S.w - S.cw) / 2); S.cy = Math.round(mt + (S.h - mt - mb - S.ch) / 2);
   mount.style.left = S.cx + 'px'; mount.style.top = S.cy + 'px'; card.style.zoom = String(S.z);
-  const tw = Math.min(4096, Math.max(256, Math.round(S.w * 1.5))), th = Math.max(1, Math.round(S.h * tw / S.w));
+  const tw = Math.min(4096, Math.max(256, Math.round(S.w * 2))), th = Math.max(1, Math.round(S.h * tw / S.w));
   allocPage(tw, th);
   allocScene();
   K.cam.x = S.w / 2; K.cam.y = S.h / 2;
@@ -1281,6 +1311,7 @@ window.__knit = {
   stitch(i, j) { const o = (j * COLS + i) * 4; return [bufTo[o], bufTo[o + 1], bufTo[o + 2]]; },
   glError() { return gl.getError(); }, skipIntro, startAuto, layout, dirty() { sceneDirty = true; },
   api: HAS_SUB ? 'texElementSubImage2D' : 'texElementImage2D',
+  gauge: gaugeName,
 };
 })();
 </script>

@@ -16,4 +16,6 @@ Needs Chrome or Edge 157+ (or the Claude desktop app) for the knitting. Other br
 
 The knitting engine (shaders, thread, needles, unravel) comes from the Knitted Page demo.
 
-Address options: `#nointro` skips the intro, `#flat` shows the plain page, `#hits` outlines the clickable areas.
+The **Stitches** switch (bottom left) picks the gauge: Chunky (320×250 stitches), Medium (400×320, default) or Fine (500×400). Finer knits are easier to read.
+
+Address options: `#nointro` skips the intro, `#flat` shows the plain page, `#hits` outlines the clickable areas, `#gauge=fine` forces a gauge.
