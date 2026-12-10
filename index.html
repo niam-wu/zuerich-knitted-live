@@ -993,6 +993,7 @@ function ropeDist(x, y) { let best = 1e9; for (let i = 0; i < RN; i++) best = Ma
 function local(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 const onMap = (e) => e.target instanceof Element && !!e.target.closest('#map');
 window.addEventListener('pointermove', (e) => {
+  if (window.__inkOn) { K.dent.td = 0; return; }
   const [x, y] = local(e);
   if (K.mode === 'pull') { K.hand.x = x; K.hand.y = y; wake(); return; }
   K.dent.tx = x; K.dent.ty = y;
@@ -1002,6 +1003,7 @@ window.addEventListener('pointermove', (e) => {
   wake();
 }, true);
 window.addEventListener('pointerdown', (e) => {
+  if (window.__inkOn) return;
   const [x, y] = local(e);
   if (K.mode === 'intro') { skipIntro(); }
   if (K.mode === 'idle' && ropeDist(x, y) < 18) {
@@ -1549,6 +1551,785 @@ $('catNew').addEventListener('click', loadCat);
 // ---------------------------------------------------------------- start
 loadWeather(); loadBtc(); loadCat(); loadStations();
 }
+</script>
+
+<!-- ================================================================== page two: the application form, drawn in ink -->
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..800;1,9..144,400..800&family=IBM+Plex+Mono:wght@400;500;600&display=block" rel="stylesheet">
+<style>
+/* A second full-window canvas sits on top of the knitting. Scrolling down floods it with ink and the form appears. */
+#ink { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 20; pointer-events: none; touch-action: pan-y; }
+#ink.live { pointer-events: auto; }
+#sheet {
+  width: 100%; height: 100%; box-sizing: border-box; overflow: auto; overscroll-behavior: contain;
+  display: flex; justify-content: center; align-items: safe center;
+  padding: 46px 14px 18px; background: #e8ecea;
+}
+#sheet.flat { position: fixed; inset: 0; z-index: 20; clip-path: inset(100% 0 0 0); pointer-events: none; }
+#sheet.flat.live { pointer-events: auto; }
+#paper {
+  --paper: #e8ecea; --ink: #0f2463; --sun: #e9aa00; --rose: #a31c44; --vir: #0a6452;
+  --field: #f4f6f5; --line: color-mix(in srgb, var(--ink) 30%, var(--paper));
+  flex: none; position: relative; box-sizing: border-box; width: 1600px; min-height: 980px;
+  display: grid; grid-template-columns: 520px 1fr; gap: 0 80px; padding: 34px 60px 40px;
+  color: var(--ink); font: 400 21px/1.45 'IBM Plex Mono', ui-monospace, monospace;
+}
+#paper.tall { width: 760px; min-height: 0; grid-template-columns: 1fr; gap: 40px 0; padding: 26px 34px 40px; }
+#paper a { color: inherit; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+#paper a:focus-visible, #paper :focus-visible { outline: 4px solid var(--sun); outline-offset: 3px; }
+
+/* the left column: headline, sun, notes, pigments, the server's answer */
+.lede { position: relative; display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.kick { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+.sun { position: absolute; left: 250px; top: 30px; width: 280px; height: 280px; border-radius: 50%; background: var(--sun); mix-blend-mode: multiply; pointer-events: none; }
+#paper.tall .sun { left: auto; right: 10px; top: 0; width: 230px; height: 230px; }
+.hl { position: relative; margin: 6px 0 4px; font: 600 118px/.9 'Fraunces', Georgia, serif; font-variation-settings: 'opsz' 144; letter-spacing: -.025em; mix-blend-mode: multiply; }
+.hl em { font-style: italic; font-weight: 500; color: var(--rose); }
+#paper.tall .hl { font-size: 96px; }
+.note { margin: 0; max-width: 30em; }
+.note b { font-weight: 600; }
+.pigs { display: flex; align-items: center; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.pigs legend { float: left; margin-right: 6px; font-size: 16px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.pigs label { position: relative; display: block; cursor: pointer; }
+.pigs input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.pigs span { display: block; width: 54px; height: 34px; background: var(--c); border-radius: 2px 14px 3px 10px; box-shadow: inset 0 -6px 0 rgba(0, 0, 0, .12); }
+.pigs input:checked + span { outline: 4px solid var(--ink); outline-offset: 4px; }
+.pigs input:focus-visible + span { outline: 4px solid var(--sun); outline-offset: 4px; }
+.tip { margin: 0; font-size: 17px; color: color-mix(in srgb, var(--ink) 78%, var(--paper)); }
+kbd { font: inherit; font-weight: 600; border: 2px solid currentColor; border-radius: 6px; padding: 0 6px; }
+
+#reply { display: block; border-left: 8px solid var(--line); padding: 10px 0 10px 22px; min-height: 92px; }
+#reply .st { display: block; font-size: 16px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+#reply .bd { display: block; margin-top: 6px; font: italic 500 31px/1.2 'Fraunces', Georgia, serif; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 5.2em; overflow: hidden; }
+#reply.ok { border-color: var(--vir); } #reply.ok .st { color: var(--vir); }
+#reply.err { border-color: var(--rose); } #reply.err .st { color: var(--rose); }
+#reply.warn { border-color: var(--sun); }
+#reply.warn .bd, #reply.err .bd { font: 400 19px/1.45 'IBM Plex Mono', ui-monospace, monospace; font-style: normal; }
+
+#ep { font-size: 16px; }
+#ep summary { cursor: pointer; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+#ep .row { display: flex; gap: 10px; margin-top: 10px; }
+#ep input { flex: 1; min-width: 0; height: 46px; font-size: 16px; }
+#ep button { height: 46px; padding: 0 16px; font: 600 16px 'IBM Plex Mono', monospace; color: var(--paper); background: var(--ink); border: 0; cursor: pointer; }
+#ep p { margin: 8px 0 0; overflow-wrap: anywhere; }
+
+/* the form */
+#apply { display: grid; grid-template-columns: repeat(6, 1fr); gap: 20px 28px; align-content: start; padding-top: 30px; min-width: 0; }
+#paper.tall #apply { grid-template-columns: 1fr 1fr; padding-top: 0; }
+.f { grid-column: span 3; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.f.s2 { grid-column: span 2; } .f.s6 { grid-column: 1 / -1; }
+#paper.tall .f { grid-column: 1 / -1; } #paper.tall .f.half { grid-column: span 1; }
+.f > label, .f .lab { font-size: 16px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+.f > label i, .lab i { font-style: normal; color: var(--rose); }
+#paper input, #paper select, #paper textarea {
+  box-sizing: border-box; width: 100%; margin: 0; height: 58px; padding: 0 16px;
+  font: 400 22px/1.3 'IBM Plex Mono', ui-monospace, monospace; color: var(--ink);
+  background: var(--field); border: 0; border-bottom: 4px solid var(--ink); border-radius: 0;
+}
+#paper input::placeholder, #paper textarea::placeholder { color: color-mix(in srgb, var(--ink) 45%, var(--field)); }
+#paper select { appearance: none; cursor: pointer; padding-right: 52px;
+  background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 9l7 7 7-7' fill='none' stroke='%230f2463' stroke-width='3'/%3E%3C/svg%3E") right 16px center / 24px no-repeat; }
+#paper input[type=date] { cursor: text; }
+#paper textarea { height: 176px; padding: 12px 16px; resize: none; line-height: 1.45; }
+#paper input:focus, #paper select:focus, #paper textarea:focus { outline: none; border-bottom-color: var(--sun); background: #fff; }
+.f.bad input, .f.bad select, .f.bad textarea { border-bottom-color: var(--rose); }
+.err { min-height: 0; font-size: 16px; color: var(--rose); font-weight: 600; }
+.err:empty { display: none; }
+.cnt { font-size: 15px; align-self: flex-end; margin-top: -4px; color: color-mix(in srgb, var(--ink) 70%, var(--paper)); }
+
+/* file: the real input is hidden, its label is the button */
+.file { display: flex; align-items: center; gap: 14px; height: 58px; background: var(--field); border-bottom: 4px solid var(--ink); padding-left: 8px; min-width: 0; }
+.f.bad .file { border-bottom-color: var(--rose); }
+.file input { position: absolute; width: 1px !important; height: 1px !important; opacity: 0; pointer-events: none; }
+.file label { flex: none; display: inline-flex; align-items: center; height: 42px; padding: 0 16px; font-size: 17px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--paper); background: var(--ink); cursor: pointer; }
+.file input:focus-visible + label { outline: 4px solid var(--sun); outline-offset: 3px; }
+.file span { flex: 1; min-width: 0; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.consent { grid-column: span 4; display: flex; flex-direction: row; gap: 14px; align-items: flex-start; align-self: center; }
+#paper.tall .consent { grid-column: 1 / -1; }
+.consent .box { position: relative; flex: none; width: 36px; height: 36px; margin-top: 2px; }
+#paper .consent input { position: absolute; inset: 0; width: 36px; height: 36px; padding: 0; appearance: none; background: var(--field); border: 4px solid var(--ink); cursor: pointer; }
+#paper .consent input:checked { background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5' fill='none' stroke='%23e8ecea' stroke-width='3.4'/%3E%3C/svg%3E") center / 26px no-repeat; }
+.consent.bad input { border-color: var(--rose) !important; }
+.consent label { font-size: 19px; line-height: 1.4; cursor: pointer; }
+.consent .err { display: block; }
+.consent .err:empty { display: none; }
+#send {
+  grid-column: span 2; align-self: center; justify-self: end; display: inline-flex; align-items: center; gap: 14px;
+  height: 66px; padding: 0 30px; border: 0; cursor: pointer; color: var(--paper); background: var(--ink);
+  font: 600 23px 'IBM Plex Mono', ui-monospace, monospace; letter-spacing: .04em;
+  box-shadow: 8px 8px 0 var(--sun);
+}
+#paper.tall #send { grid-column: 1 / -1; justify-self: stretch; justify-content: center; }
+#send:hover { background: var(--rose); }
+#send:active { transform: translate(4px, 4px); box-shadow: 4px 4px 0 var(--sun); }
+#send:disabled { opacity: .6; cursor: progress; }
+#send svg { width: 32px; height: 32px; }
+
+/* the switch between the two pages, outside both canvases */
+#flip {
+  position: fixed; top: 5px; left: 50%; transform: translateX(-50%); z-index: 30;
+  display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px; border: 0; border-radius: 999px; cursor: pointer;
+  font: 600 13px/1 'Outfit', system-ui, sans-serif; letter-spacing: .02em;
+  color: #f4ead6; background: rgba(20, 12, 8, .62); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  transition: background .4s, color .4s;
+}
+#flip.up { color: #e8ecea; background: #0f2463; font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+#flip:focus-visible { outline: 3px solid #e9aa00; outline-offset: 2px; }
+#flip svg { width: 14px; height: 14px; transition: transform .4s; }
+#flip.up svg { transform: rotate(180deg); }
+body.inked #credits, body.inked #left { opacity: 0; pointer-events: none; }
+#credits, #left { transition: opacity .4s; }
+</style>
+
+<canvas id="ink" content="drawable" layoutsubtree aria-label="Bewerbungsformular">
+  <div id="sheet" drawable inert>
+    <div id="paper" lang="de-CH">
+      <aside class="lede">
+        <p class="kick">02 — Bewerbung · Zürich</p>
+        <div class="sun" aria-hidden="true"></div>
+        <h2 class="hl">Bewirb dich, <em>in Tinte.</em></h2>
+        <p class="note">Füll das Formular aus und schick es ab. Die Angaben gehen per <b>POST</b> an einen Webhook-Endpoint auf webhook.site, und die Antwort des Servers erscheint gleich hier unten.</p>
+        <fieldset class="pigs">
+          <legend>Tinte</legend>
+          <label title="Indigo"><input type="radio" name="pig" value="0" aria-label="Indigo" checked><span style="--c:#0f2463"></span></label>
+          <label title="Krapprot"><input type="radio" name="pig" value="1" aria-label="Krapprot"><span style="--c:#a31c44"></span></label>
+          <label title="Viridian"><input type="radio" name="pig" value="2" aria-label="Viridian"><span style="--c:#0a6452"></span></label>
+          <label title="Kadmiumgelb"><input type="radio" name="pig" value="3" aria-label="Kadmiumgelb"><span style="--c:#e9aa00"></span></label>
+        </fieldset>
+        <p class="tip">Mit gedrückter Maustaste aufs Papier malen. <kbd>Esc</kbd> lässt die Tinte sich setzen.</p>
+        <output id="reply" for="apply" aria-live="polite"><span class="st">Antwort vom Server</span><span class="bd">Noch nichts gesendet.</span></output>
+        <details id="ep">
+          <summary>Endpoint</summary>
+          <div class="row"><input id="epUrl" type="url" placeholder="https://webhook.site/…" aria-label="Webhook-URL" spellcheck="false"><button id="epSave" type="button">Speichern</button></div>
+          <p id="epNow"></p>
+        </details>
+      </aside>
+
+      <form id="apply" novalidate autocomplete="on">
+        <div class="f s2">
+          <label for="f-geschlecht">Geschlecht <i>*</i></label>
+          <select id="f-geschlecht" name="geschlecht" required>
+            <option value="">Bitte wählen…</option><option>Weiblich</option><option>Männlich</option><option>Divers</option><option>Keine Angabe</option>
+          </select>
+          <span class="err"></span>
+        </div>
+        <div class="f s2 half">
+          <label for="f-name">Name <i>*</i></label>
+          <input id="f-name" name="name" required autocomplete="family-name" maxlength="80">
+          <span class="err"></span>
+        </div>
+        <div class="f s2 half">
+          <label for="f-vorname">Vorname <i>*</i></label>
+          <input id="f-vorname" name="vorname" required autocomplete="given-name" maxlength="80">
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <label for="f-strasse">Strasse und Nr. <i>*</i></label>
+          <input id="f-strasse" name="strasse" required autocomplete="address-line1" placeholder="Bahnhofstrasse 12" pattern=".*\S.*\d.*" maxlength="120">
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <label for="f-plzort">PLZ und Ort <i>*</i></label>
+          <input id="f-plzort" name="plz_ort" required placeholder="8001 Zürich" pattern="\s*\d{4}\s+\S.*" maxlength="80">
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <label for="f-email">E-Mail <i>*</i></label>
+          <input id="f-email" name="email" type="email" required autocomplete="email" placeholder="vorname@beispiel.ch" maxlength="120">
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <label for="f-handy">Handy-Nummer <i>*</i></label>
+          <input id="f-handy" name="handy" type="tel" required autocomplete="tel" placeholder="079 123 45 67" pattern="\s*(\+41|0041|0)\s*7[5-9](\s*\d){7}\s*">
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <label for="f-kontakt">Bevorzugte Kontaktaufnahme <i>*</i></label>
+          <select id="f-kontakt" name="kontaktart" required>
+            <option value="">Bitte wählen…</option><option>E-Mail</option><option>Telefon</option><option>SMS</option><option>WhatsApp</option>
+          </select>
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <label for="f-geburt">Geburtsdatum <i>*</i></label>
+          <input id="f-geburt" name="geburtsdatum" type="date" required min="1940-01-01" autocomplete="bday">
+          <span class="err"></span>
+        </div>
+        <div class="f s6">
+          <label for="f-motivation">Motivationsschreiben <i>*</i></label>
+          <textarea id="f-motivation" name="motivation" required minlength="50" maxlength="2000" placeholder="Warum möchtest du diese Lehrstelle? Was bringst du mit?"></textarea>
+          <span class="cnt" id="cnt" aria-live="off">0 / 2000</span>
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <span class="lab" id="cvLab">Lebenslauf (PDF) <i>*</i></span>
+          <div class="file">
+            <input id="f-cv" name="lebenslauf" type="file" accept="application/pdf,.pdf" required aria-labelledby="cvLab cvName">
+            <label for="f-cv">PDF wählen</label>
+            <span id="cvName">Keine Datei, max. 5 MB</span>
+          </div>
+          <span class="err"></span>
+        </div>
+        <div class="f">
+          <label for="f-portfolio">Link zu Portfolio</label>
+          <input id="f-portfolio" name="portfolio" type="url" placeholder="https://…" autocomplete="url" maxlength="300">
+          <span class="err"></span>
+        </div>
+        <div class="consent f" id="consent">
+          <div class="box"><input id="f-ds" name="datenschutz" type="checkbox" value="akzeptiert" required></div>
+          <div>
+            <label for="f-ds">Ich habe die <a href="https://policies.google.com/privacy?hl=de" target="_blank" rel="noopener">Datenschutzbestimmungen</a> gelesen und akzeptiere sie. <i style="font-style:normal;color:var(--rose)">*</i></label>
+            <span class="err"></span>
+          </div>
+        </div>
+        <button id="send" type="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.2 6.2 12 13l8.8-6.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+          Senden
+        </button>
+      </form>
+    </div>
+  </div>
+</canvas>
+<button id="flip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15M5 12l7 7 7-7" fill="none" stroke="currentColor" stroke-width="3"/></svg><span>Bewerbung</span></button>
+
+<script>
+// ------------------------------------------------------------------ settings
+// Paste the URL of your webhook.site endpoint here (or set it in the page under «Endpoint»).
+const WEBHOOK_URL = 'https://webhook.site/17870d92-a4ef-428a-a07b-5f2f749dca30';
+
+(() => {
+'use strict';
+const $ = (id) => document.getElementById(id);
+const inkCv = $('ink'), sheet = $('sheet'), paper = $('paper'), form = $('apply'), flip = $('flip');
+const knitCanvas = document.getElementById('stage'), knitPage = document.getElementById('page');
+const HASH = location.hash || '';
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ------------------------------------------------------------------ can this browser draw ink?
+let gl = null;
+if (!/flat/.test(HASH)) gl = inkCv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+const HAS_SUB = !!gl && typeof gl.texElementSubImage2D === 'function';
+const HAS_IMG = !!gl && typeof gl.texElementImage2D === 'function';
+const FLOAT = !!gl && !!gl.getExtension('EXT_color_buffer_float');
+const FLAT = !gl || !(HAS_SUB || HAS_IMG) || !FLOAT;
+
+// ------------------------------------------------------------------ the two pages and the way between them
+// P is where we are (0 the knitting, 1 the form), goal where we are heading. Wheel, keys, swipes and the button move goal.
+let P = 0, goal = 0, snapT = 0, live = false, kick = () => {}, settle = () => {};
+if (/bewerbung/.test(HASH)) P = goal = 1;
+function setGoal(g) { goal = Math.max(0, Math.min(1, g)); kick(); }
+function go(to) { clearTimeout(snapT); setGoal(to); }
+// a wheel or swipe gesture: scrub while it lasts; at its end, carry on if it went far enough, otherwise fall back
+let gest = null;
+function snap() { const g = gest; gest = null; if (!g) return; go(Math.abs(g.acc) >= g.need ? (g.acc > 0 ? 1 : 0) : g.base); }
+function scrollsInside(el, dir) {
+  for (; el && el !== document.body && el !== inkCv && el !== knitCanvas; el = el.parentElement) {
+    if (!(el instanceof Element)) continue;
+    const cs = getComputedStyle(el);
+    if (!/(auto|scroll)/.test(cs.overflowY) || el.scrollHeight <= el.clientHeight + 1) continue;
+    if (dir < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+  }
+  return false;
+}
+addEventListener('wheel', (e) => {
+  if (e.ctrlKey) return;
+  const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * innerHeight : e.deltaY;
+  if (!dy || Math.abs(e.deltaX) > Math.abs(dy)) return;
+  if (P === 0 && goal === 0 && dy < 0) return;
+  if (P === 1 && goal === 1 && dy > 0) return;
+  if (scrollsInside(e.target, Math.sign(dy))) return;
+  const now = performance.now();
+  if (!gest || now - gest.t > 260 || Math.sign(dy) !== Math.sign(gest.acc || dy)) gest = { base: Math.round(goal), acc: 0, t: now, need: 70 };
+  gest.acc += dy; gest.t = now;
+  clearTimeout(snapT);
+  if (Math.abs(dy) >= 90) { gest = null; go(dy > 0 ? 1 : 0); return; } // one notch of a mouse wheel
+  setGoal(gest.base + gest.acc / 1100);
+  snapT = setTimeout(snap, 170);
+}, { passive: true });
+addEventListener('keydown', (e) => {
+  const t = e.target, typing = t instanceof Element && t.closest('input, textarea, select, [contenteditable]');
+  if (e.key === 'Escape' && P === 1) { settle(); return; }
+  if (typing || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (P === 0 && (e.key === 'PageDown' || e.key === 'ArrowDown' || (e.key === ' ' && !(t instanceof HTMLButtonElement)))) { e.preventDefault(); go(1); }
+  else if (P === 1 && (e.key === 'PageUp' || e.key === 'Home' || (e.key === 'ArrowUp' && sheet.scrollTop <= 0))) { e.preventDefault(); go(0); }
+});
+flip.addEventListener('click', () => go(goal > 0.5 ? 0 : 1));
+// a vertical swipe on the knitting (touch only) pulls the ink up
+let sw = null;
+addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || P !== 0) return;
+  const t = e.target;
+  if (t instanceof Element && t.closest('#map, button, input, label, a, [data-live]')) return;
+  sw = { id: e.pointerId, x: e.clientX, y: e.clientY, g: goal, on: false };
+}, true);
+addEventListener('pointermove', (e) => {
+  if (!sw || e.pointerId !== sw.id) return;
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if (!sw.on && Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx) * 1.4) sw.on = true;
+  if (sw.on) { gest = { base: Math.round(sw.g), acc: -dy, t: performance.now(), need: 60 }; setGoal(sw.g - dy / (innerHeight * 0.55)); }
+}, true);
+const swEnd = (e) => { if (sw && e.pointerId === sw.id) { if (sw.on) snap(); sw = null; } };
+addEventListener('pointerup', swEnd, true); addEventListener('pointercancel', swEnd, true);
+
+function setLive(on) {
+  if (on === live) return;
+  live = on;
+  inkCv.classList.toggle('live', on); sheet.classList.toggle('live', on);
+  sheet.inert = !on;
+  if (knitPage) knitPage.inert = on;
+  if (!on && sheet.contains(document.activeElement)) document.activeElement.blur();
+}
+function chrome() {
+  window.__inkOn = P > 0 || goal > 0;
+  document.body.classList.toggle('inked', P > 0.5);
+  const up = goal > 0.5;
+  flip.classList.toggle('up', up);
+  flip.lastChild.textContent = up ? 'Zürich, live' : 'Bewerbung';
+  flip.setAttribute('aria-label', up ? 'Zurück zum Dashboard' : 'Zum Bewerbungsformular');
+}
+
+// ------------------------------------------------------------------ the form itself
+const MSG = {
+  geschlecht: 'Bitte wähle eine Option.',
+  name: 'Bitte gib deinen Namen ein.',
+  vorname: 'Bitte gib deinen Vornamen ein.',
+  strasse: 'Strasse und Hausnummer, z. B. Bahnhofstrasse 12.',
+  plz_ort: 'Postleitzahl und Ort, z. B. 8001 Zürich.',
+  email: 'Bitte gib eine gültige E-Mail-Adresse ein.',
+  handy: 'Eine Schweizer Handynummer, z. B. 079 123 45 67.',
+  kontaktart: 'Wie sollen wir dich erreichen?',
+  geburtsdatum: 'Bitte wähle ein gültiges Geburtsdatum.',
+  motivation: 'Mindestens 50 Zeichen, bitte.',
+  lebenslauf: 'Bitte lade deinen Lebenslauf als PDF hoch (max. 5 MB).',
+  portfolio: 'Bitte eine vollständige Adresse, z. B. https://meinportfolio.ch.',
+  datenschutz: 'Bitte akzeptiere die Datenschutzbestimmungen.',
+};
+const geb = $('f-geburt'), cv = $('f-cv'), mot = $('f-motivation');
+geb.max = new Date().toISOString().slice(0, 10);
+mot.addEventListener('input', () => { $('cnt').textContent = mot.value.length + ' / 2000'; });
+cv.addEventListener('change', () => {
+  const f = cv.files[0];
+  let bad = '';
+  if (f && !(f.type === 'application/pdf' || /\.pdf$/i.test(f.name))) bad = 'Das ist kein PDF.';
+  else if (f && f.size > 5 * 1024 * 1024) bad = 'Die Datei ist grösser als 5 MB.';
+  cv.setCustomValidity(bad);
+  $('cvName').textContent = f ? `${f.name} · ${f.size < 1048576 ? Math.max(1, Math.round(f.size / 1024)) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB'}` : 'Keine Datei, max. 5 MB';
+  check(cv);
+});
+function check(el) {
+  const ok = el.checkValidity(), f = el.closest('.f');
+  f.classList.toggle('bad', !ok);
+  f.querySelector('.err').textContent = ok ? '' : (el.validationMessage && el.name === 'lebenslauf' && cv.files[0] ? el.validationMessage : MSG[el.name] || el.validationMessage);
+  return ok;
+}
+function validate() {
+  let first = null;
+  for (const el of form.elements) { if (!el.name || el.type === 'submit') continue; if (!check(el) && !first) first = el; }
+  if (first) first.focus({ preventScroll: false });
+  return !first;
+}
+form.addEventListener('input', (e) => { const f = e.target.closest && e.target.closest('.f'); if (f && f.classList.contains('bad')) check(e.target); });
+form.addEventListener('change', (e) => { const f = e.target.closest && e.target.closest('.f'); if (f && f.classList.contains('bad')) check(e.target); });
+
+// the endpoint: the constant above, or one saved in this browser
+const epUrl = $('epUrl');
+function endpoint() { let s = ''; try { s = localStorage.getItem('ink-hook') || ''; } catch (e) { /* private mode */ } return (s || WEBHOOK_URL).trim(); }
+function showEp() { const u = endpoint(); epUrl.value = u; $('epNow').textContent = u ? 'Aktuell: ' + u : 'Noch kein Endpoint eingetragen.'; }
+$('epSave').addEventListener('click', () => {
+  const u = epUrl.value.trim();
+  if (u && !/^https:\/\/\S+$/.test(u)) { $('epNow').textContent = 'Die Adresse muss mit https:// beginnen.'; return; }
+  try { if (u) localStorage.setItem('ink-hook', u); else localStorage.removeItem('ink-hook'); } catch (e) { /* fine */ }
+  showEp();
+});
+showEp();
+if (!endpoint()) $('ep').open = true;
+
+const reply = $('reply');
+function say(kind, status, body) {
+  reply.className = kind;
+  reply.querySelector('.st').textContent = status;
+  reply.querySelector('.bd').textContent = body;
+}
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!validate()) { say('err', 'Noch nicht ganz', 'Ein paar Felder fehlen oder stimmen nicht. Sie sind rot markiert.'); return; }
+  const url = endpoint();
+  if (!url) { say('err', 'Kein Endpoint', 'Trag unter «Endpoint» die URL deines webhook.site-Endpoints ein.'); $('ep').open = true; epUrl.focus(); return; }
+  const fd = new FormData(form);
+  fd.delete('pig');
+  fd.set('gesendet_am', new Date().toISOString());
+  const btn = $('send'); btn.disabled = true;
+  say('', 'Sende…', 'Unterwegs zu ' + new URL(url).host + '…');
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 20000);
+  try {
+    const r = await fetch(url, { method: 'POST', body: fd, signal: ac.signal });
+    let text = (await r.text()).trim();
+    // an HTML answer is shown as plain text, without its tags
+    if (/<[a-z][\s\S]*>/i.test(text)) text = (new DOMParser().parseFromString(text, 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim();
+    say(r.ok ? 'ok' : 'err', `HTTP ${r.status}${r.statusText ? ' ' + r.statusText : ''} · ${new URL(url).host}`, text ? text.slice(0, 600) : '(leere Antwort)');
+    if (r.ok) window.bloom(reply, [3, 2]);
+  } catch (err) {
+    if (err.name === 'AbortError') say('err', 'Zeitüberschreitung', 'Der Server hat nach 20 Sekunden nicht geantwortet.');
+    else say('warn', 'Gesendet, Antwort nicht lesbar', 'Der Browser darf die Antwort nicht lesen (CORS) oder der Server ist nicht erreichbar. Schau auf webhook.site nach, ob die Anfrage angekommen ist. Damit die Antwort hier erscheint: auf webhook.site unter «Edit» die CORS-Header einschalten.');
+  } finally { clearTimeout(to); btn.disabled = false; }
+});
+
+// pigment choice
+let pig = 0;
+paper.querySelectorAll('input[name="pig"]').forEach((el) => el.addEventListener('change', () => { pig = +el.value; }));
+
+// ------------------------------------------------------------------ layout of the paper
+function layoutPaper() {
+  const w = innerWidth, h = innerHeight, tall = w < 900;
+  paper.classList.toggle('tall', tall);
+  const m = 14, DW = tall ? 760 : 1600, DH = tall ? 0 : 980;
+  let z = (w - 2 * m) / DW;
+  if (!tall) z = Math.min(z, Math.max((h - 64) / DH, Math.min(z, 0.62)));
+  paper.style.zoom = String(Math.max(0.3, z));
+}
+
+// ------------------------------------------------------------------ without HTML-in-Canvas: the same form, revealed by a plain wipe
+if (FLAT) {
+  document.body.insertBefore(sheet, inkCv); inkCv.remove(); sheet.classList.add('flat');
+  addEventListener('resize', layoutPaper); layoutPaper();
+  let last = performance.now();
+  const loop = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    P += (goal - P) * (1 - Math.exp(-dt * (REDUCED ? 14 : 6)));
+    if (Math.abs(goal - P) < 0.002) P = goal;
+    sheet.style.clipPath = `inset(${((1 - P) * 100).toFixed(2)}% 0 0 0)`;
+    setLive(P === 1); chrome();
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  window.bloom = () => {};
+  window.__ink = { flat: true, get P() { return P; }, go };
+  return;
+}
+
+// ------------------------------------------------------------------ GL plumbing
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const VS = `#version 300 es
+out vec2 vUv;
+void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+const vs = compile(gl.VERTEX_SHADER, VS);
+function prog(body) {
+  const p = gl.createProgram();
+  gl.attachShader(p, vs);
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 vUv;
+out vec4 o;
+${body}`));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+// all fields live in GL coordinates: uv (0,0) is the bottom left of the window
+const P_SPLAT = prog(`uniform sampler2D uT; uniform vec2 uPt; uniform vec4 uVal; uniform float uR, uAsp;
+void main() { vec2 d = vUv - uPt; d.x *= uAsp; o = texture(uT, vUv) + exp(-dot(d, d) / uR) * uVal; }`);
+const P_ADV = prog(`uniform sampler2D uV, uS; uniform vec2 uTx; uniform float uDt, uKeep;
+void main() { vec2 c = vUv - uDt * texture(uV, vUv).xy * uTx; o = uKeep * texture(uS, c); }`);
+// the map of where each spot of the page came from, carried along by the water and pulled back home
+const P_MAP = prog(`uniform sampler2D uV, uD; uniform vec2 uTx; uniform float uDt, uKeep;
+void main() { vec2 v = texture(uV, vUv).xy * uTx * uDt; vec2 d = texture(uD, vUv - v).xy - v; float l = length(d); if (l > 0.12) d *= 0.12 / l; o = vec4(d * uKeep, 0.0, 1.0); }`);
+const P_CURL = prog(`uniform sampler2D uV; uniform vec2 uTx;
+void main() { float L = texture(uV, vUv - vec2(uTx.x, 0.0)).y, R = texture(uV, vUv + vec2(uTx.x, 0.0)).y, T = texture(uV, vUv + vec2(0.0, uTx.y)).x, B = texture(uV, vUv - vec2(0.0, uTx.y)).x; o = vec4(0.5 * (R - L - T + B), 0.0, 0.0, 1.0); }`);
+const P_VORT = prog(`uniform sampler2D uV, uC; uniform vec2 uTx; uniform float uCurl, uDt;
+void main() {
+  float L = texture(uC, vUv - vec2(uTx.x, 0.0)).x, R = texture(uC, vUv + vec2(uTx.x, 0.0)).x, T = texture(uC, vUv + vec2(0.0, uTx.y)).x, B = texture(uC, vUv - vec2(0.0, uTx.y)).x, C = texture(uC, vUv).x;
+  vec2 f = 0.5 * vec2(abs(T) - abs(B), abs(R) - abs(L)); f /= length(f) + 1e-4; f *= uCurl * C; f.y = -f.y;
+  o = vec4(clamp(texture(uV, vUv).xy + f * uDt, -1500.0, 1500.0), 0.0, 1.0); }`);
+const P_DIV = prog(`uniform sampler2D uV; uniform vec2 uTx;
+void main() {
+  vec2 C = texture(uV, vUv).xy;
+  float L = texture(uV, vUv - vec2(uTx.x, 0.0)).x, R = texture(uV, vUv + vec2(uTx.x, 0.0)).x, T = texture(uV, vUv + vec2(0.0, uTx.y)).y, B = texture(uV, vUv - vec2(0.0, uTx.y)).y;
+  if (vUv.x - uTx.x < 0.0) L = -C.x; if (vUv.x + uTx.x > 1.0) R = -C.x; if (vUv.y + uTx.y > 1.0) T = -C.y; if (vUv.y - uTx.y < 0.0) B = -C.y;
+  o = vec4(0.5 * (R - L + T - B), 0.0, 0.0, 1.0); }`);
+const P_PRES = prog(`uniform sampler2D uP, uDv; uniform vec2 uTx;
+void main() { float L = texture(uP, vUv - vec2(uTx.x, 0.0)).x, R = texture(uP, vUv + vec2(uTx.x, 0.0)).x, T = texture(uP, vUv + vec2(0.0, uTx.y)).x, B = texture(uP, vUv - vec2(0.0, uTx.y)).x; o = vec4((L + R + B + T - texture(uDv, vUv).x) * 0.25, 0.0, 0.0, 1.0); }`);
+const P_GRAD = prog(`uniform sampler2D uP, uV; uniform vec2 uTx;
+void main() { float L = texture(uP, vUv - vec2(uTx.x, 0.0)).x, R = texture(uP, vUv + vec2(uTx.x, 0.0)).x, T = texture(uP, vUv + vec2(0.0, uTx.y)).x, B = texture(uP, vUv - vec2(0.0, uTx.y)).x; o = vec4(texture(uV, vUv).xy - vec2(R - L, T - B), 0.0, 1.0); }`);
+const P_SCALE = prog(`uniform sampler2D uS; uniform float uK; void main() { o = uK * texture(uS, vUv); }`);
+// the picture: paper, the page printed on it (moved by the map), pigment on top, and while the flood rises, the knitting above it
+const P_SHOW = prog(`uniform sampler2D uPage, uKnit, uPig, uD, uNoise;
+uniform float uP, uFlood, uHasKnit, uHasPage, uTime;
+uniform vec2 uRes, uSt;
+const vec3 PAPER = vec3(0.910, 0.925, 0.918), INK = vec3(0.059, 0.141, 0.388);
+void main() {
+  vec2 uv = vUv;
+  // the map, softened a little so the page bends rather than breaks
+  vec2 e = uSt * 1.5;
+  vec2 d = (2.0 * texture(uD, uv).xy + texture(uD, uv + e).xy + texture(uD, uv - e).xy + texture(uD, uv + vec2(e.x, -e.y)).xy + texture(uD, uv + vec2(-e.x, e.y)).xy) / 6.0;
+  vec2 su = clamp(uv + d, 0.0, 1.0);
+  vec2 pu = vec2(su.x, 1.0 - su.y);
+  vec3 page = uHasPage > 0.5 ? texture(uPage, pu).rgb : PAPER;
+  float g = texture(uNoise, gl_FragCoord.xy / 512.0).r, g2 = texture(uNoise, gl_FragCoord.xy / 97.0 + 0.37).g;
+  vec3 A = texture(uPig, uv).rgb * (0.82 + 0.36 * g2);
+  vec3 col = page * exp(-A) * (0.988 + 0.03 * (g - 0.5));
+  // the flood: below the front is ink and paper, above it the knitting, warped by the same water
+  // a slow, soft wave along the front: the noise is read only a few cells across the window
+  float wob = (texture(uNoise, vec2(uv.x * 5.0 / 256.0, uTime * 0.02)).b - 0.5) * 0.18 + (texture(uNoise, vec2(uv.x * 19.0 / 256.0, 0.5 + uTime * 0.04)).a - 0.5) * 0.05;
+  float h = uv.y - d.y * 1.5 + wob * sin(3.14159 * clamp(uFlood, 0.0, 1.0));
+  float front = uFlood * 1.3 - 0.15;
+  float m = smoothstep(front + 0.012, front - 0.012, h);
+  float tide = exp(-pow((h - front) / 0.010, 2.0)) * smoothstep(0.0, 0.08, uFlood) * smoothstep(1.0, 0.9, uFlood);
+  vec4 knit = uHasKnit > 0.5 ? vec4(texture(uKnit, pu).rgb, 1.0) : vec4(0.0);
+  vec4 under = mix(knit, vec4(col, 1.0), m);
+  under.rgb = mix(under.rgb, INK * 0.8, tide * 0.75);
+  under.a = max(under.a, tide * 0.75);
+  o = vec4(under.rgb * under.a, under.a);
+}`);
+
+const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+function mkTex(w, h, ifmt, fmt, type, filter) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, null);
+  return t;
+}
+function fbo(w, h, ifmt, fmt) {
+  const t = mkTex(w, h, ifmt, fmt, gl.HALF_FLOAT, gl.LINEAR);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  return { t, f, w, h };
+}
+function dbl(w, h, ifmt, fmt) { let a = fbo(w, h, ifmt, fmt), b = fbo(w, h, ifmt, fmt); return { get r() { return a; }, get w() { return b; }, swap() { const t = a; a = b; b = t; }, kill() { for (const x of [a, b]) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); } } }; }
+function bind(unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); return unit; }
+function run(pr, target) {
+  gl.useProgram(pr.p);
+  if (target) { gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, inkCv.width, inkCv.height); }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// fixed textures: 5 noise, 6 knitting, 7 page
+const texNoise = (() => {
+  const n = 256, d = new Uint8Array(n * n * 4); let s = 987654321;
+  for (let i = 0; i < d.length; i++) { s = (s * 1664525 + 1013904223) >>> 0; d[i] = s >>> 24; }
+  const t = gl.createTexture(); bind(5, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  return t;
+})();
+const texKnit = (() => { const t = gl.createTexture(); bind(6, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; })();
+let hasKnit = false;
+
+// ------------------------------------------------------------------ the page texture
+let texPage = null, pageW = 0, pageH = 0, pageReady = false, pageErr = 0;
+function allocPage(w, h) {
+  if (texPage && w === pageW && h === pageH) return;
+  if (texPage) gl.deleteTexture(texPage);
+  texPage = gl.createTexture(); bind(7, texPage);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (HAS_SUB) gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+  pageW = w; pageH = h; pageReady = false;
+}
+function uploadPage() {
+  if (!texPage) return;
+  bind(7, texPage);
+  try {
+    if (HAS_SUB) gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sheet, { width: pageW, height: pageH });
+    else gl.texElementImage2D(gl.TEXTURE_2D, gl.RGBA8, sheet, { width: pageW, height: pageH });
+    if (gl.getError()) { pageErr++; return; }
+    pageReady = true;
+  } catch (e) { pageErr++; }
+}
+inkCv.onpaint = () => { uploadPage(); wake(0.25); };
+try { if (inkCv.updateElementGeometry) inkCv.updateElementGeometry(sheet, { canvasTransform: new DOMMatrix() }); } catch (e) { /* older builds */ }
+
+// ------------------------------------------------------------------ fields
+let vel, prs, dvg, crl, map, pgm, simW = 0, simH = 0, dyeW = 0, dyeH = 0, cssW = 1, cssH = 1;
+function layout() {
+  layoutPaper();
+  cssW = Math.max(1, innerWidth); cssH = Math.max(1, innerHeight);
+  let ratio = Math.min(devicePixelRatio || 1, 2);
+  if (cssW * cssH * ratio * ratio > 8.3e6) ratio = Math.sqrt(8.3e6 / (cssW * cssH));
+  const w = Math.min(4096, Math.round(cssW * ratio)), h = Math.min(4096, Math.round(cssH * ratio));
+  if (inkCv.width !== w || inkCv.height !== h) { inkCv.width = w; inkCv.height = h; }
+  allocPage(w, h);
+  const sim = 224 / Math.max(cssW, cssH), dye = 1024 / Math.max(cssW, cssH);
+  const sw2 = Math.max(16, Math.round(cssW * sim)), sh2 = Math.max(16, Math.round(cssH * sim));
+  const dw2 = Math.max(32, Math.round(cssW * dye)), dh2 = Math.max(32, Math.round(cssH * dye));
+  if (sw2 !== simW || sh2 !== simH) {
+    for (const x of [vel, prs, map]) if (x) x.kill();
+    for (const x of [dvg, crl]) if (x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); }
+    simW = sw2; simH = sh2;
+    vel = dbl(simW, simH, gl.RG16F, gl.RG); map = dbl(simW, simH, gl.RG16F, gl.RG);
+    prs = dbl(simW, simH, gl.R16F, gl.RED); dvg = fbo(simW, simH, gl.R16F, gl.RED); crl = fbo(simW, simH, gl.R16F, gl.RED);
+  }
+  if (dw2 !== dyeW || dh2 !== dyeH) { if (pgm) pgm.kill(); dyeW = dw2; dyeH = dh2; pgm = dbl(dyeW, dyeH, gl.RGBA16F, gl.RGBA); }
+  if (inkCv.requestPaint) inkCv.requestPaint();
+  uploadPage();
+  wake(0.5);
+}
+
+// ------------------------------------------------------------------ putting things into the water
+// pigments as absorbance: what each colour takes out of white light
+const PIG = [[2.83, 1.96, 0.95], [0.45, 2.2, 1.32], [3.2, 0.94, 1.13], [0.09, 0.41, 2.6]];
+function splat(target, x, y, val, rCss) {
+  // x, y in css px from the top left
+  gl.useProgram(P_SPLAT.p);
+  gl.uniform1i(P_SPLAT.u.uT, bind(0, target.r.t));
+  gl.uniform2f(P_SPLAT.u.uPt, x / cssW, 1 - y / cssH);
+  gl.uniform4f(P_SPLAT.u.uVal, val[0], val[1], val[2] || 0, 0);
+  gl.uniform1f(P_SPLAT.u.uAsp, cssW / cssH);
+  gl.uniform1f(P_SPLAT.u.uR, (rCss / cssH) * (rCss / cssH));
+  run(P_SPLAT, target.w); target.swap();
+}
+function push(x, y, vx, vy, r) {
+  // vx, vy in css px per second; the field keeps them in its own cells per second
+  const k = simW / cssW, cap = 1400;
+  let a = vx * k, b = -vy * k; const l = Math.hypot(a, b); if (l > cap) { a *= cap / l; b *= cap / l; }
+  splat(vel, x, y, [a, b, 0], r);
+}
+function drop(x, y, i, amt, r) { const c = PIG[i]; splat(pgm, x, y, [c[0] * amt, c[1] * amt, c[2] * amt], r); }
+const queue = [];
+window.bloom = bloom;
+function bloom(el, pigs) {
+  const r = el.getBoundingClientRect();
+  // colour blooms beside the answer, not over it, so it stays readable
+  for (let i = 0; i < 6; i++) queue.push(() => {
+    const a = Math.random() * 6.283, side = i % 2 ? r.right + 40 : r.left - 26, x = side + (Math.random() - 0.5) * 30, y = r.top + r.height * Math.random();
+    drop(x, y, pigs[i % pigs.length], 0.2, 18 + Math.random() * 22);
+    push(x, y, Math.cos(a) * 60, Math.sin(a) * 60, 30);
+  });
+  wake(4);
+}
+
+// ------------------------------------------------------------------ hands on the paper
+let ptr = null, stroke = null, settleT = 0, calmUntil = 0;
+const onControl = (t) => t instanceof Element && !!t.closest('input, select, textarea, button, label, a, summary, output, .file');
+addEventListener('pointermove', (e) => {
+  if (!live) return;
+  const now = performance.now();
+  if (ptr) {
+    const dt = Math.max(8, now - ptr.t) / 1000, dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
+    if (dx || dy) {
+      const soft = stroke ? 1 : onControl(e.target) ? 0.18 : 0.6;
+      queue.push(() => push(e.clientX, e.clientY, dx / dt * soft, dy / dt * soft, stroke ? 34 : 46));
+      if (stroke) {
+        const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 7));
+        for (let i = 1; i <= n; i++) { const x = ptr.x + dx * i / n, y = ptr.y + dy * i / n; queue.push(() => drop(x, y, pig, 0.09, 11)); }
+      }
+      wake(5);
+    }
+  }
+  ptr = { x: e.clientX, y: e.clientY, t: now };
+}, { passive: true });
+addEventListener('pointerdown', (e) => {
+  if (!live || e.button > 0) return;
+  settleT = performance.now() + 280; // hold still where the press lands, so the picture and the control agree
+  if (!onControl(e.target) && !(e.target instanceof Element && e.target.closest('.f, .consent, #send, .pigs, #ep')) && e.pointerType !== 'touch') {
+    stroke = { id: e.pointerId };
+    queue.push(() => drop(e.clientX, e.clientY, pig, 0.25, 16));
+    try { inkCv.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+    e.preventDefault();
+  }
+  ptr = { x: e.clientX, y: e.clientY, t: performance.now() };
+  wake(5);
+}, true);
+const endStroke = () => { stroke = null; };
+addEventListener('pointerup', endStroke, true); addEventListener('pointercancel', endStroke, true);
+let settling = 0;
+settle = () => { settling = performance.now() + 900; wake(2); };
+
+// ------------------------------------------------------------------ the loop
+let awakeUntil = 0, raf = 0, lastT = performance.now(), clock = 0, cleared = true, firstArrive = true, prevP = P;
+kick = () => wake(2);
+function wake(sec) { awakeUntil = Math.max(awakeUntil, performance.now() + sec * 1000); if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(frame); } }
+function step(dt, rt) {
+  const tx = [1 / simW, 1 / simH];
+  gl.disable(gl.BLEND);
+  // swirl
+  gl.useProgram(P_CURL.p); gl.uniform1i(P_CURL.u.uV, bind(0, vel.r.t)); gl.uniform2f(P_CURL.u.uTx, tx[0], tx[1]); run(P_CURL, crl);
+  gl.useProgram(P_VORT.p); gl.uniform1i(P_VORT.u.uV, bind(0, vel.r.t)); gl.uniform1i(P_VORT.u.uC, bind(1, crl.t)); gl.uniform2f(P_VORT.u.uTx, tx[0], tx[1]); gl.uniform1f(P_VORT.u.uCurl, REDUCED ? 3 : 10); gl.uniform1f(P_VORT.u.uDt, dt); run(P_VORT, vel.w); vel.swap();
+  // keep the water from piling up
+  gl.useProgram(P_DIV.p); gl.uniform1i(P_DIV.u.uV, bind(0, vel.r.t)); gl.uniform2f(P_DIV.u.uTx, tx[0], tx[1]); run(P_DIV, dvg);
+  gl.useProgram(P_SCALE.p); gl.uniform1i(P_SCALE.u.uS, bind(0, prs.r.t)); gl.uniform1f(P_SCALE.u.uK, 0.8); run(P_SCALE, prs.w); prs.swap();
+  gl.useProgram(P_PRES.p); gl.uniform2f(P_PRES.u.uTx, tx[0], tx[1]); gl.uniform1i(P_PRES.u.uDv, bind(1, dvg.t));
+  for (let i = 0; i < 18; i++) { gl.uniform1i(P_PRES.u.uP, bind(0, prs.r.t)); run(P_PRES, prs.w); prs.swap(); }
+  gl.useProgram(P_GRAD.p); gl.uniform1i(P_GRAD.u.uP, bind(0, prs.r.t)); gl.uniform1i(P_GRAD.u.uV, bind(1, vel.r.t)); gl.uniform2f(P_GRAD.u.uTx, tx[0], tx[1]); run(P_GRAD, vel.w); vel.swap();
+  // carry everything along
+  const now = performance.now(), calm = now < settleT || now < settling;
+  gl.useProgram(P_ADV.p); gl.uniform2f(P_ADV.u.uTx, tx[0], tx[1]); gl.uniform1f(P_ADV.u.uDt, dt);
+  gl.uniform1i(P_ADV.u.uV, bind(0, vel.r.t)); gl.uniform1i(P_ADV.u.uS, bind(1, vel.r.t)); gl.uniform1f(P_ADV.u.uKeep, Math.exp(-rt / (calm ? 0.12 : 0.9))); run(P_ADV, vel.w); vel.swap();
+  gl.uniform1i(P_ADV.u.uV, bind(0, vel.r.t)); gl.uniform1i(P_ADV.u.uS, bind(1, pgm.r.t)); gl.uniform1f(P_ADV.u.uKeep, Math.exp(-rt / (now < settling ? 0.35 : 30))); run(P_ADV, pgm.w); pgm.swap();
+  const moving = P > 0 && P < 1;
+  gl.useProgram(P_MAP.p); gl.uniform2f(P_MAP.u.uTx, tx[0], tx[1]); gl.uniform1f(P_MAP.u.uDt, dt);
+  gl.uniform1i(P_MAP.u.uV, bind(0, vel.r.t)); gl.uniform1i(P_MAP.u.uD, bind(1, map.r.t)); gl.uniform1f(P_MAP.u.uKeep, Math.exp(-rt / (calm ? 0.06 : moving ? 0.8 : 0.3))); run(P_MAP, map.w); map.swap();
+}
+function frame(now) {
+  raf = 0;
+  // dt drives the water and is kept small so it stays stable; rt is the real time, so things settle on time even on a slow machine
+  const rt = Math.min(0.5, Math.max(1 / 240, (now - lastT) / 1000)), dt = Math.min(1 / 30, rt); lastT = now; clock += dt;
+  // move towards the goal
+  const before = P;
+  P += (goal - P) * (1 - Math.exp(-Math.min(rt, 0.1) * (REDUCED ? 12 : 4.2)));
+  if (Math.abs(goal - P) < 0.0015) P = goal;
+  const dP = (P - before) / dt;
+  setLive(P === 1); chrome();
+  if (P === 0 && goal === 0) {
+    if (!cleared) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, inkCv.width, inkCv.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); cleared = true; for (const x of [vel, map, prs]) { for (const y of [x.r, x.w]) { gl.bindFramebuffer(gl.FRAMEBUFFER, y.f); gl.clear(gl.COLOR_BUFFER_BIT); } } }
+    prevP = P; return;
+  }
+  cleared = false;
+  // the knitting, as it is now, so the flood can wash it away
+  if (P < 1 && knitCanvas && knitCanvas.isConnected) {
+    try { bind(6, texKnit); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, knitCanvas); hasKnit = true; } catch (e) { hasKnit = false; }
+  }
+  // while the flood moves, the water churns along its front
+  if (P > 0 && P < 1 && !REDUCED) {
+    const front = Math.min(1, Math.max(0, P * 1.3 - 0.15)), yCss = (1 - front) * cssH, s = Math.min(1, Math.abs(dP) * 1.2), dir = Math.sign(dP) || 1;
+    for (let i = 0; i < 3; i++) {
+      const x = Math.random() * cssW;
+      push(x, yCss + (Math.random() - 0.5) * 60, (Math.random() - 0.5) * 700 * s, -dir * (60 + Math.random() * 140) * s, 70 + Math.random() * 70);
+      if (dir > 0 && Math.random() < 0.5) drop(x, yCss + 20, Math.random() < 0.7 ? 0 : (Math.random() < 0.5 ? 1 : 2), 0.05 * s, 22 + Math.random() * 30);
+    }
+    wake(1);
+  }
+  if (P === 1 && prevP < 1 && firstArrive) {
+    firstArrive = false;
+    for (let i = 0; i < 5; i++) queue.push(() => { const x = cssW * (i % 2 ? 0.96 : 0.04), y = cssH * (0.15 + 0.17 * i); drop(x, y, [0, 1, 2, 3, 0][i], 0.35, 50 + 20 * Math.random()); push(x, y, (i % 2 ? -1 : 1) * 380, (Math.random() - 0.5) * 300, 80); });
+  }
+  while (queue.length) queue.shift()();
+  step(dt, rt);
+  // draw
+  gl.useProgram(P_SHOW.p);
+  gl.uniform1i(P_SHOW.u.uPage, 7); gl.uniform1i(P_SHOW.u.uKnit, 6); gl.uniform1i(P_SHOW.u.uNoise, 5);
+  bind(5, texNoise); bind(6, texKnit); if (texPage) bind(7, texPage);
+  gl.uniform1i(P_SHOW.u.uPig, bind(0, pgm.r.t)); gl.uniform1i(P_SHOW.u.uD, bind(1, map.r.t));
+  gl.uniform1f(P_SHOW.u.uP, P); gl.uniform1f(P_SHOW.u.uFlood, P); gl.uniform1f(P_SHOW.u.uHasKnit, hasKnit && P < 1 ? 1 : 0); gl.uniform1f(P_SHOW.u.uHasPage, pageReady ? 1 : 0);
+  gl.uniform1f(P_SHOW.u.uTime, clock); gl.uniform2f(P_SHOW.u.uRes, inkCv.width, inkCv.height); gl.uniform2f(P_SHOW.u.uSt, 1 / simW, 1 / simH);
+  run(P_SHOW, null);
+  prevP = P;
+  if (now < awakeUntil || P !== goal || queue.length) raf = requestAnimationFrame(frame);
+}
+
+addEventListener('resize', layout);
+layout();
+chrome();
+if (P > 0) wake(2);
+window.__ink = {
+  get P() { return P; }, get goal() { return goal; }, get live() { return live; }, get pageReady() { return pageReady; }, get pageErr() { return pageErr; },
+  go, settle, hold(v) { P = goal = v; wake(3); }, glError() { return gl.getError(); }, api: HAS_SUB ? 'texElementSubImage2D' : 'texElementImage2D',
+  sample(x, y) { // css px → the map's offset there, in css px (for tests)
+    const px = new Float32Array(4); gl.bindFramebuffer(gl.FRAMEBUFFER, map.r.f);
+    gl.readPixels(Math.floor(x / cssW * simW), Math.floor((1 - y / cssH) * simH), 1, 1, gl.RGBA, gl.FLOAT, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); return [px[0] * cssW, -px[1] * cssH];
+  },
+};
+})();
 </script>
 </body>
 </html>
