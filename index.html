@@ -1,0 +1,1523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zürich, knitted live</title>
+<meta name="description" content="A live Zürich dashboard drawn as knitting with HTML-in-Canvas: swisstopo map with the nearest EV charging stations, weather, Bitcoin in CHF and USD, and a random cat. Pull the loose thread to unravel it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;800&display=block" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* One full-window canvas. The dashboard lives inside it, at its natural place, and is drawn stitch by stitch.
+   Sizes are in stitches: one stitch is 5px wide and 4px tall, so the card is 320 x 250 stitches. */
+:root { color-scheme: dark; --table: #2a1a12; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--table); overflow: hidden; font-family: 'Outfit', ui-rounded, system-ui, sans-serif; }
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#stage.grab, #stage.grab * { cursor: grab !important; }
+#stage.pull, #stage.pull * { cursor: grabbing !important; }
+
+#page { width: 100%; height: 100%; position: relative; overflow: hidden; }
+#page.flat { position: fixed; inset: 0; }
+#mount { position: absolute; left: 0; top: 0; }
+#card {
+  --bg: #efe4cc; --ink: #1f3157; --accent: #c63f2c;
+  --panel: color-mix(in srgb, var(--ink) 8%, var(--bg)); --mut: color-mix(in srgb, var(--ink) 74%, var(--bg));
+  position: relative; width: 1600px; height: 1000px; overflow: hidden;
+  background: var(--bg); color: var(--ink);
+  font-family: 'Outfit', ui-rounded, system-ui, sans-serif; font-weight: 600;
+}
+#card.y1 { --bg: #1f3157; --ink: #f1e7d0; --accent: #e9a63a; }
+#card.y2 { --bg: #b93a2a; --ink: #f4ead6; --accent: #1d2b4d; }
+#card.y3 { --bg: #2c5a47; --ink: #f1e7d0; --accent: #e7ae45; }
+#card button { font: inherit; color: inherit; }
+
+.band { position: absolute; left: 0; width: 1600px; height: 36px; pointer-events: none; }
+.band.top { top: 4px; } .band.bot { top: 960px; }
+.band i { position: absolute; left: -5px; top: 0; width: 5px; height: 4px; }
+.band .p0 { color: var(--ink); } .band .p1 { color: var(--accent); }
+
+/* header */
+#head { position: absolute; left: 56px; top: 52px; margin: 0; font-size: 92px; line-height: 92px; font-weight: 800; letter-spacing: -.015em; white-space: nowrap; }
+#head span { color: var(--accent); }
+#near { position: absolute; left: 60px; top: 148px; margin: 0; font-size: 34px; line-height: 38px; font-weight: 800; color: var(--mut); white-space: nowrap; }
+#near b { color: var(--ink); font-weight: 800; }
+.ctl { position: absolute; top: 72px; right: 56px; display: flex; gap: 20px; align-items: center; }
+.yarns { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; gap: 10px; }
+.yarns label { display: block; cursor: pointer; }
+.yarns input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.yarns span { display: block; width: 50px; height: 64px; box-sizing: border-box; background: var(--c); border: solid var(--ink); border-width: 8px 10px; }
+.yarns input:checked + span { background: linear-gradient(var(--d), var(--d)) center / 20px 24px no-repeat, var(--c); }
+.yarns input:focus-visible + span { outline: 8px solid var(--accent); }
+.kbtn { height: 76px; box-sizing: border-box; padding: 0 30px; margin: 0; border: 0; border-radius: 0; background: var(--ink); color: var(--bg) !important; font-size: 34px !important; font-weight: 800 !important; cursor: pointer; white-space: nowrap; }
+.kbtn:hover { background: var(--accent); }
+.kbtn.alt { background: transparent; color: var(--ink) !important; box-shadow: inset 0 0 0 8px var(--ink); }
+.kbtn.alt:hover { background: var(--panel); }
+.kbtn:focus-visible { outline: 8px solid var(--accent); outline-offset: 4px; }
+.kbtn:disabled { opacity: .55; }
+
+/* panels */
+.pnl { position: absolute; background: var(--panel); box-sizing: border-box; padding: 20px 24px; overflow: hidden; }
+.pnl h2 { margin: 0; font-size: 36px; line-height: 40px; font-weight: 800; white-space: nowrap; }
+.pnl .sub { margin: 2px 0 0; font-size: 28px; line-height: 32px; font-weight: 800; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mapbox { left: 56px; top: 196px; width: 900px; height: 456px; padding: 0; background: var(--panel); }
+#map { width: 100%; height: 100%; background: var(--panel); }
+#stations { left: 980px; top: 196px; width: 564px; height: 456px; }
+#stList { list-style: none; margin: 10px 0 0; padding: 0; }
+#stList button { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; column-gap: 14px; align-items: center; width: 100%; height: 72px; padding: 0; margin: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+#stList button:hover, #stList button.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#stList .n { grid-row: span 2; width: 46px; height: 46px; background: var(--accent); color: var(--bg); display: grid; place-items: center; font-size: 30px; font-weight: 800; }
+#stList .nm { font-size: 30px; line-height: 34px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#stList .km { font-size: 30px; line-height: 34px; font-weight: 800; color: var(--accent); white-space: nowrap; padding-right: 6px; }
+#stList .tg { grid-column: 2 / 4; font-size: 27px; line-height: 30px; font-weight: 800; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#stMsg { margin: 26px 0 0; font-size: 30px; line-height: 38px; color: var(--mut); white-space: normal; }
+#stBar { height: 16px; margin-top: 18px; background: color-mix(in srgb, var(--ink) 18%, transparent); }
+#stBar i { display: block; height: 100%; width: 0; background: var(--accent); }
+
+#weather { left: 56px; top: 676px; width: 650px; height: 276px; }
+.figs { position: absolute; left: 24px; top: 96px; display: flex; flex-direction: column; gap: 0; }
+.figs div { font-size: 50px; line-height: 56px; font-weight: 800; white-space: nowrap; }
+.figs small { font-size: 30px; font-weight: 800; color: var(--mut); margin-left: 10px; }
+.figs .hi { color: var(--accent); }
+#wchart { position: absolute; left: 330px; top: 84px; width: 300px; height: 140px; }
+#wdays { position: absolute; left: 330px; top: 228px; width: 300px; display: flex; font-size: 26px; line-height: 30px; font-weight: 800; }
+#wdays span { flex: 1; text-align: center; }
+
+#btc { left: 730px; top: 676px; width: 400px; height: 276px; }
+#btcChf { margin-top: 18px; font-size: 64px; line-height: 70px; font-weight: 800; color: var(--accent); white-space: nowrap; }
+#btcUsd { font-size: 40px; line-height: 48px; font-weight: 800; white-space: nowrap; }
+#btcChg { display: inline-block; margin-top: 10px; padding: 0 14px; font-size: 28px; line-height: 40px; font-weight: 800; background: var(--ink); color: var(--bg); }
+
+#cat { left: 1154px; top: 676px; width: 390px; height: 276px; padding: 0; }
+#catImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+#catMsg { position: absolute; left: 24px; top: 24px; right: 24px; font-size: 30px; line-height: 36px; color: var(--mut); }
+#catNew { position: absolute; right: 16px; bottom: 16px; height: 64px; font-size: 30px !important; padding: 0 24px; }
+
+.err { color: var(--accent) !important; }
+.pin { width: 30px; height: 30px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #c63f2c; border: 5px solid #fff; box-sizing: border-box; }
+.npin { width: 40px; height: 40px; box-sizing: border-box; background: #1f3157; color: #fff; border: 4px solid #fff; display: grid; place-items: center; font: 800 24px 'Outfit', system-ui, sans-serif; }
+.leaflet-container { font-family: 'Outfit', system-ui, sans-serif; background: var(--panel); }
+.leaflet-control-zoom a { width: 44px !important; height: 44px !important; line-height: 44px !important; font-size: 30px !important; }
+.leaflet-control-attribution { display: none; }
+
+/* outside the canvas */
+.corner {
+  position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); margin: 0;
+  font: 500 15px/1.3 'Outfit', system-ui, sans-serif; letter-spacing: .01em;
+  color: #f4ead6; background: rgba(20, 12, 8, .62);
+  padding: 11px 16px; border-radius: 999px;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); z-index: 10;
+}
+#credits { right: max(18px, env(safe-area-inset-right, 0px)); max-width: calc(100vw - 36px); }
+#credits a { color: inherit; }
+#credits a:focus-visible { outline: 3px solid #e9a63a; outline-offset: 2px; }
+#hint { left: max(18px, env(safe-area-inset-left, 0px)); pointer-events: none; transition: opacity .8s; }
+#hint.gone { opacity: 0; }
+@media (max-width: 760px) { #credits { bottom: calc(66px + env(safe-area-inset-bottom, 0px)); left: 18px; right: 18px; border-radius: 16px; } }
+#hits { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#hits i { position: absolute; box-sizing: border-box; border: 1px solid #0f0; }
+</style>
+</head>
+<body>
+<canvas id="stage" content="drawable" layoutsubtree>
+  <div id="page" drawable>
+    <div id="mount">
+      <div id="card">
+        <div class="band top" aria-hidden="true"><i class="p0"></i><i class="p1"></i></div>
+
+        <h1 id="head">Zürich, <span>live</span></h1>
+        <p id="near">charging, weather, bitcoin and a cat near <b id="placeName">Zürich HB</b></p>
+        <div class="ctl">
+          <fieldset class="yarns" aria-label="Yarn colours">
+            <label data-live><input type="radio" name="yarn" value="y0" aria-label="Cream and navy" checked><span style="--c:#efe4cc;--d:#1f3157"></span></label>
+            <label data-live><input type="radio" name="yarn" value="y1" aria-label="Navy and cream"><span style="--c:#1f3157;--d:#f1e7d0"></span></label>
+            <label data-live><input type="radio" name="yarn" value="y2" aria-label="Red and cream"><span style="--c:#b93a2a;--d:#f4ead6"></span></label>
+            <label data-live><input type="radio" name="yarn" value="y3" aria-label="Green and cream"><span style="--c:#2c5a47;--d:#f1e7d0"></span></label>
+          </fieldset>
+          <button id="locate" class="kbtn alt" type="button" data-live>My location</button>
+          <button id="unravel" class="kbtn" type="button" data-live>Unravel</button>
+        </div>
+
+        <div id="mapbox" class="pnl"><div id="map" role="region" aria-label="Map: click to search for charging stations there"></div></div>
+
+        <section id="stations" class="pnl" aria-label="Closest charging stations">
+          <h2>Closest chargers</h2>
+          <div id="stState"><p id="stMsg">Loading the Swiss charging station register…</p><div id="stBar"><i></i></div></div>
+          <ol id="stList" aria-live="polite"></ol>
+        </section>
+
+        <section id="weather" class="pnl" aria-label="Weather">
+          <h2>Weather today</h2>
+          <p class="sub" id="wxSub">Open-Meteo, 7 days</p>
+          <div class="figs">
+            <div class="hi"><span id="wxMax">–</span><small>high</small></div>
+            <div><span id="wxMin">–</span><small>low</small></div>
+            <div><span id="wxRain">–</span><small>rain</small></div>
+          </div>
+          <div id="wchart" role="img" aria-label="Temperature and rain for the next seven days"></div>
+          <div id="wdays" aria-hidden="true"></div>
+        </section>
+
+        <section id="btc" class="pnl" aria-label="Bitcoin price">
+          <h2>Bitcoin</h2>
+          <p class="sub" id="btcTime">CoinGecko, every minute</p>
+          <div id="btcChf">–</div>
+          <div id="btcUsd">–</div>
+          <span id="btcChg" hidden></span>
+        </section>
+
+        <section id="cat" class="pnl" aria-label="Random cat">
+          <img id="catImg" alt="A random cat" hidden>
+          <p id="catMsg">Fetching a cat…</p>
+          <button id="catNew" class="kbtn" type="button" data-live>New cat</button>
+        </section>
+
+        <div class="band bot" aria-hidden="true"><i class="p0"></i><i class="p1"></i></div>
+      </div>
+    </div>
+  </div>
+</canvas>
+<p id="credits" class="corner">Data: <a href="https://opendata.swiss/de/dataset/ladestationen-fuer-elektroautos" target="_blank" rel="noopener">BFE charging stations</a> · map © <a href="https://www.swisstopo.admin.ch" target="_blank" rel="noopener">swisstopo</a> · <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> · <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> · <a href="https://thecatapi.com" target="_blank" rel="noopener">TheCatAPI</a></p>
+<p id="hint" class="corner">Click the map to move the search. Pull the loose thread to unravel.</p>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://code.highcharts.com/11.4.8/highcharts.js"></script>
+<script src="https://code.highcharts.com/11.4.8/highcharts-more.js"></script>
+<script>// Shaders, from the Knitted Page.
+const GLSL_COMMON = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uNoise;
+uniform vec4 uLamp;            // lamp x, y (css px), radius, unused
+const vec3 LDIR = vec3(-0.4770, -0.5870, 0.6540);
+const vec3 KEY = vec3(1.00, 0.925, 0.80);
+const vec3 AMB = vec3(0.74, 0.80, 0.95);
+float vnoise(vec2 x) { return texture(uNoise, x / 256.0).r; }
+vec2 vnoise2(vec2 x) { return texture(uNoise, x / 256.0).gb; }
+float hash11(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
+float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec3 toLin(vec3 c) { return pow(c, vec3(2.2)); }
+float lampAt(vec2 p) { vec2 d = (p - uLamp.xy) / uLamp.z; return 0.40 + 0.95 * exp(-dot(d, d)); }
+// alb: linear albedo. s: across the yarn, -1..1. l: along it, in yarn diameters. T: unit tangent on screen.
+// tilt: slope of the yarn's height along T. detail: 0..1, how much fine structure the pixel size allows.
+vec3 shadeYarn(vec3 alb, float s, float l, vec2 T, float tilt, float detail, float ao, float seed, vec2 bend) {
+  vec2 P = vec2(T.y, -T.x);
+  float h = sqrt(max(1.0 - s * s, 0.0));
+  float ph = l * 0.56 + s * 0.30 + seed;
+  float ply = 0.5 + 0.5 * cos(6.2831853 * ph);
+  float dply = -sin(6.2831853 * ph);
+  vec2 fq = vec2(l * 2.2 + s * 1.3, s * 6.0 - l * 1.1) + seed * 37.0;
+  float fib = vnoise(fq);
+  float fib2 = vnoise(fq * vec2(0.45, 2.3) + 19.7);
+  vec3 N = vec3(P * s * 0.92 - T * tilt, h + 0.12);
+  N.xy += (T * 0.84 + P * 0.54) * dply * 0.42 * detail * h;
+  N.xy += (vec2(fib, fib2) - 0.5) * 0.85 * detail;
+  N.xy += bend;
+  N = normalize(N);
+  float nl = dot(N, LDIR);
+  float diff = clamp((nl + 0.34) / 1.34, 0.0, 1.0);
+  diff = mix(diff, diff * diff * (3.0 - 2.0 * diff), 0.5);
+  float amb = 0.34 + 0.12 * N.z;
+  float groove = mix(1.0, 0.62 + 0.38 * smoothstep(0.0, 0.7, ply), detail);
+  float rim = pow(1.0 - h, 2.0);
+  float toward = clamp(dot(P * sign(s), LDIR.xy) * 1.1 + 0.45, 0.0, 1.0);
+  vec3 a2 = alb * (0.80 + 0.40 * mix(0.5, fib, detail)) ;
+  vec3 c = a2 * (KEY * diff * 1.32 + AMB * amb) * groove * ao;
+  c += mix(a2, vec3(0.9, 0.86, 0.8), 0.35) * rim * toward * 0.20 * ao;
+  // fibres catching the light
+  float spk = smoothstep(0.62, 0.95, vnoise(fq * vec2(3.1, 0.9) + 77.0));
+  c += a2 * spk * 0.22 * detail * ao * KEY;
+  return c;
+}
+vec3 finish(vec3 c, vec2 frag) {
+  c *= 1.04;
+  c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+  c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+  c += (hash21(frag + 0.37) - 0.5) * 0.018;
+  return c;
+}
+`;
+
+const VS_FULL = `#version 300 es
+void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }
+`;
+
+// Reads the live page and gives every stitch one colour: the average of the page under it.
+const FS_DOWN = `#version 300 es
+precision highp float;
+uniform sampler2D uPage;
+uniform vec4 uCardUV;
+uniform vec2 uGrid;
+uniform float uLod;
+out vec4 o;
+void main() {
+  vec2 ij = floor(gl_FragCoord.xy);
+  vec3 tap[16];
+  vec3 lo = vec3(0.0), hi = vec3(0.0); float llo = 9.0, lhi = -1.0;
+  vec3 acc = vec3(0.0);
+  for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) {
+    vec2 f = (ij + (vec2(float(a), float(b)) + 0.5) / 4.0) / uGrid;
+    vec2 uv = uCardUV.xy + f * uCardUV.zw;
+    vec3 c = pow(textureLod(uPage, uv, uLod).rgb, vec3(2.2));
+    tap[a * 4 + b] = c; acc += c;
+    float l = dot(c, vec3(0.3, 0.5, 0.2));
+    if (l < llo) { llo = l; lo = c; }
+    if (l > lhi) { lhi = l; hi = c; }
+  }
+  // a stitch is one yarn: where two colours meet inside it, lean to the one that covers more of it
+  vec3 outc = acc / 16.0;
+  vec3 dvec = hi - lo; float dl = dot(dvec, dvec);
+  if (dl > 0.002) {
+    float fsum = 0.0;
+    for (int n = 0; n < 16; n++) fsum += clamp(dot(tap[n] - lo, dvec) / dl, 0.0, 1.0);
+    float fr = fsum / 16.0;
+    outc = mix(lo, hi, smoothstep(0.36, 0.64, fr));
+  }
+  o = vec4(pow(outc, vec3(1.0 / 2.2)), 1.0);
+}
+`;
+
+const FS_FABRIC = GLSL_COMMON + `
+uniform vec2 uRes;             // target size, device px
+uniform float uDpr;            // device px per css px in this target
+uniform vec2 uView;            // css size of the window
+uniform vec4 uCard;            // x, y, w, h in css px
+uniform vec2 uGrid;            // columns, rows
+uniform float uU;              // stitches unravelled, counted from the top right
+uniform float uTime;
+uniform vec3 uCam;             // focus x, y and zoom
+uniform vec4 uDent;            // x, y, radius, depth
+uniform vec4 uNeedle[2];       // tip x, y, angle, visibility
+uniform float uNeedleLen;
+uniform float uTableUnit;      // size of the table's wood pattern, independent of the stitch size
+uniform sampler2D uFrom;       // rgb: colour before, a: how far the new yarn has come
+uniform sampler2D uTo;         // rgb: colour now, a: lift while it is being worked
+out vec4 o;
+
+const float V0 = -0.10, V1 = 1.30, XT = 0.325, XB = 0.060, BOW = 0.030, R0 = 0.200;
+
+float order(ivec2 c) { int cols = int(uGrid.x); return float(c.y * cols + ((c.y & 1) == 0 ? cols - 1 - c.x : c.x)); }
+float exists(ivec2 c) { return clamp(order(c) + 1.0 - uU, 0.0, 1.0); }
+
+float hmap(vec2 f, float W, float H) {
+  ivec2 cell = ivec2(floor(f)); vec2 uv = fract(f);
+  int cols = int(uGrid.x), rows = int(uGrid.y);
+  if (cell.x < 0 || cell.x >= cols) return 0.0;
+  float rW = R0 * W, len = (V1 - V0) * H, z = 0.0;
+  for (int dj = -1; dj <= 1; dj++) {
+    ivec2 c = ivec2(cell.x, cell.y + dj);
+    if (c.y < 0 || c.y >= rows) continue;
+    float e = exists(c); if (e <= 0.0) continue;
+    float t = (uv.y - float(dj) - V0) / (V1 - V0);
+    if (t < -0.2 || t > 1.2) continue;
+    float tc = clamp(t, 1.0 - e, 1.0), sn = sin(3.14159265 * tc);
+    float spread = mix(XT, XB, tc) + BOW * sn, dsp = (XB - XT) + BOW * 3.14159265 * cos(3.14159265 * tc);
+    float da = (t - tc) * len, r = rW * (0.80 + 0.20 * sn), zc = pow(max(sn, 0.0), 0.7) * 0.66 * rW;
+    for (int sd = -1; sd <= 1; sd += 2) {
+      float fs = float(sd);
+      float ty = len / length(vec2(fs * dsp * W, len));
+      float dp = (uv.x - (0.5 + fs * spread)) * W * ty;
+      float d2 = dp * dp + da * da;
+      if (d2 < r * r) z = max(z, zc + sqrt(r * r - d2));
+    }
+  }
+  return z;
+}
+vec3 wood(vec2 p, float unit, out float sheen) {
+  vec2 q = p / unit;
+  float pl = q.y / 17.0 + 0.37;
+  float id = floor(pl), fy = fract(pl);
+  float off = hash11(id) * 311.0;
+  float u = q.x + off * 7.0, v = q.y + id * 13.0;
+  float warp = (vnoise(vec2(u * 0.016, v * 0.11)) - 0.5) * 3.4 + (vnoise(vec2(u * 0.06, v * 0.4 + 9.0)) - 0.5) * 0.7;
+  float s1 = vnoise(vec2(u * 0.022, (v + warp) * 0.75));
+  float s2 = vnoise(vec2(u * 0.06, (v + warp) * 2.6 + 40.0));
+  float s3 = vnoise(vec2(u * 0.16, (v + warp) * 7.5 + 80.0));
+  float s4 = vnoise(vec2(u * 0.5, (v + warp) * 15.0));
+  float grain = s1 * 0.42 + s2 * 0.30 + s3 * 0.18 + s4 * 0.10;
+  vec3 c = mix(vec3(0.105, 0.052, 0.028), vec3(0.330, 0.185, 0.098), smoothstep(0.22, 0.80, grain));
+  c = mix(c, vec3(0.42, 0.26, 0.14), 0.35 * smoothstep(0.62, 0.9, s2));
+  c *= 1.0 - 0.45 * smoothstep(0.66, 0.92, s3) * (0.4 + 0.6 * s4);     // pores
+  c *= 0.84 + 0.30 * hash11(id + 3.7);
+  float seam = smoothstep(0.0, 0.010, fy) * smoothstep(1.0, 0.990, fy);
+  c *= mix(0.30, 1.0, seam);
+  c *= 1.0 + 0.25 * smoothstep(0.975, 0.99, fy) * seam;
+  sheen = (0.35 + 0.65 * s2) * seam;
+  return c;
+}
+float sdBox(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+
+void main() {
+  vec2 frag = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 pc = frag / uDpr;
+  vec2 p = uCam.xy + (pc - uView * 0.5) / uCam.z;
+  float px = 1.0 / (uDpr * uCam.z);                 // css px per device px
+  float W = uCard.z / uGrid.x, H = uCard.w / uGrid.y;
+  float WT = uTableUnit;
+  float lamp = lampAt(p);
+
+  // the cloth gives a little under the pointer
+  vec2 dd = (p - uDent.xy) / uDent.z;
+  float fall = exp(-dot(dd, dd) * 1.6) * uDent.w;
+  vec2 ps = p + dd * fall * uDent.z * 0.07;
+  vec2 bend = dd * fall * 2.1;
+
+  vec2 f = (ps - uCard.xy) / vec2(W, H);
+  // hand-knit irregularity
+  vec2 wob = vnoise2(f * 0.23 + 3.0) - 0.5;
+  f += wob * vec2(0.16, 0.20);
+  // soft folds across the cloth
+  float e1 = 0.9;
+  vec2 fo = f * 0.034 + 11.0;
+  vec2 fold = vec2(vnoise(fo + vec2(e1 * 0.034, 0.0)) - vnoise(fo - vec2(e1 * 0.034, 0.0)), vnoise(fo + vec2(0.0, e1 * 0.034)) - vnoise(fo - vec2(0.0, e1 * 0.034)));
+  bend += fold * 9.0;
+
+  ivec2 cell = ivec2(floor(f));
+  vec2 uv = fract(f);
+  int cols = int(uGrid.x), rows = int(uGrid.y);
+  float rW = R0 * W;
+
+  // ---- table ----
+  float topRow = floor(uU / uGrid.x);
+  float yTop = uCard.y + min(topRow, uGrid.y) * H;
+  vec2 fc = vec2(uCard.x + uCard.z * 0.5, (yTop + uCard.y + uCard.w) * 0.5);
+  vec2 fh = vec2(uCard.z * 0.5, max((uCard.y + uCard.w - yTop) * 0.5, 0.0));
+  float wsheen;
+  vec3 col = wood(p, WT, wsheen) * lamp;
+  col += KEY * wsheen * 0.030 * lamp * lamp * lamp;
+  float gone = step(uGrid.y - 0.5, topRow);
+  float sh1 = sdBox(p - fc - vec2(WT * 0.9, WT * 1.5), fh - WT * 0.4);
+  float sh2 = sdBox(p - fc - vec2(WT * 0.25, WT * 0.45), fh - WT * 0.3);
+  col *= 1.0 - (1.0 - gone) * (0.50 * smoothstep(WT * 2.6, -WT * 1.2, sh1) + 0.38 * smoothstep(WT * 0.75, -WT * 0.3, sh2)) ;
+
+  // ---- stitches ----
+  float bZ = -1.0, bCov = 0.0, bS = 0.0, bL = 0.0, bTilt = 0.0, bSeed = 0.0, bMix = 0.0, bR = rW, bD = 0.0, zUnder = 0.0;
+  vec2 bT = vec2(0.0, 1.0);
+  vec4 bA = vec4(0.0), bB = vec4(0.0);
+  float back = 0.0; vec3 backCol = vec3(0.0);
+  float fuzz = 0.0; vec3 fuzzCol = vec3(0.0);
+  float aa = px * 0.75;
+  if (cell.x >= 0 && cell.x < cols && cell.y >= -1 && cell.y <= rows) {
+    for (int dj = -1; dj <= 1; dj++) {
+      ivec2 c = ivec2(cell.x, cell.y + dj);
+      if (c.y < 0 || c.y >= rows) continue;
+      float e = exists(c);
+      if (e <= 0.0) continue;
+      vec4 A = texelFetch(uFrom, c, 0), B = texelFetch(uTo, c, 0);
+      float seed = hash21(vec2(c) + 0.5);
+      float vl = uv.y - float(dj);
+      float g = A.a, pop = B.a;
+      float t = (vl - V0) / (V1 - V0);
+      float tmin = 1.0 - e;
+      float len = (V1 - V0) * H;
+      float rr0 = rW * (0.95 + 0.10 * seed) * (1.0 + 0.30 * pop);
+      if (dj == 0) { back = e * smoothstep(-0.02, 0.10, min(uv.x, 1.0 - uv.x) + (c.x == 0 || c.x == cols - 1 ? -0.08 : 0.2)); backCol = mix(A.rgb, B.rgb, step(0.5, g)); }
+      if (t > -0.25 && t < 1.25) {
+        float tc = clamp(t, tmin, 1.0);
+        float sn = sin(3.14159265 * tc);
+        float spread = mix(XT, XB, tc) + BOW * sn;
+        float dsp = (XB - XT) + BOW * 3.14159265 * cos(3.14159265 * tc);
+        float da = (t - tc) * len;
+        float r = rr0 * (0.80 + 0.20 * sn);
+        float zc = pow(max(sn, 0.0), 0.7) * 0.66 * rW + 0.35 * pop * rW;
+        for (int sd = -1; sd <= 1; sd += 2) {
+          float fs = float(sd);
+          vec2 T = normalize(vec2(fs * dsp * W, len));
+          float dx = (uv.x - (0.5 + fs * spread)) * W;
+          float dp = dx * T.y;
+          float d = length(vec2(dp, da));
+          float cov = smoothstep(r + aa, r - aa, d);
+          float z = zc + sqrt(max(r * r - d * d, 0.0)) + fs * 0.02 * rW;
+          float fz = smoothstep(r * 1.75, r * 0.9, d);
+          if (fz > fuzz) { fuzz = fz; fuzzCol = mix(A.rgb, B.rgb, step(1.0 - g, tc)); }
+          if (cov > 0.004 && z > bZ) {
+            zUnder = max(zUnder, bZ);
+            bZ = z; bCov = cov; bS = clamp(dp / r, -1.0, 1.0); bT = T; bL = tc * len / (2.0 * rW) + seed * 9.0 + fs * 0.25; bTilt = (0.66 * rW * 3.14159 * cos(3.14159265 * tc)) / len * 0.9;
+            bSeed = seed + fs * 0.13; bA = A; bB = B; bMix = smoothstep(-0.16, 0.16, tc - (1.0 - g) + (g - 0.5) * 0.34); bR = r; bD = d;
+          } else if (cov > 0.004) zUnder = max(zUnder, z);
+        }
+      }
+      // the free loop on top of a stitch with nothing knitted above it
+      bool open = c.y == 0 || exists(ivec2(c.x, c.y - 1)) <= 0.0;
+      if (open && e >= 1.0 && vl < V0 + 0.35) {
+        vec2 q = vec2((uv.x - 0.5) * W, (vl - V0 - 0.02) * H);
+        vec2 rad = vec2(XT * W, 0.40 * H);
+        vec2 qn = q / rad;
+        float rho = length(qn);
+        float m = min(rad.x, rad.y);
+        float d = abs(rho - 1.0) * m;
+        float r = rr0 * 0.86;
+        float cov = smoothstep(r + aa, r - aa, d) * smoothstep(0.30, -0.05, qn.y);
+        float z = 0.30 * rW + sqrt(max(r * r - d * d, 0.0));
+        float fz = smoothstep(r * 1.75, r * 0.9, d) * smoothstep(0.30, -0.05, qn.y);
+        if (fz > fuzz) { fuzz = fz; fuzzCol = B.rgb; }
+        if (cov > 0.004 && z > bZ) {
+          zUnder = max(zUnder, bZ);
+          vec2 T = normalize(vec2(-qn.y * rad.x, qn.x * rad.y) + 1e-5);
+          bZ = z; bCov = cov; bS = clamp((rho - 1.0) * m / r, -1.0, 1.0); bT = T; bL = atan(qn.y, qn.x) * m / (2.0 * rW) + seed * 9.0; bTilt = 0.0;
+          bSeed = seed + 0.31; bA = A; bB = B; bMix = step(0.5, g); bR = r; bD = d;
+        }
+      }
+    }
+  }
+  float detail = smoothstep(2.2, 6.5, 2.0 * rW / px);
+  // stocking stitch rolls a little at its sides: light catches the roll, then it turns under
+  float edgeL = f.x, edgeR = uGrid.x - f.x;
+  float roll = 1.0 + 0.10 * (smoothstep(2.6, 0.9, edgeL) - 1.6 * smoothstep(0.9, 0.0, edgeL)) * step(0.0, edgeL)
+                   - 0.05 * smoothstep(2.6, 1.0, edgeR) * step(0.0, edgeR) - 0.22 * smoothstep(0.9, 0.0, edgeR) * step(0.0, edgeR);
+  float rowTone = (0.965 + 0.07 * hash11(float(cell.y) * 1.7 + 4.0)) * roll;
+  if (back > 0.0) {
+    vec3 bc = toLin(backCol) * 0.085 * lamp;
+    col = mix(col, bc, back);
+  }
+  if (bCov > 0.0) {
+    vec3 alb = toLin(mix(bA.rgb, bB.rgb, bMix)) * rowTone * (0.95 + 0.10 * fract(bSeed * 7.3));
+    float zn = clamp(bZ / (1.66 * rW), 0.0, 1.0);
+    float ao = mix(0.26, 1.0, smoothstep(0.08, 0.92, zn));
+    ao *= mix(1.0, 0.80 + 0.20 * smoothstep(0.0, 0.5 * rW, bZ - zUnder), 0.6);
+    // shadow from the yarn next door, towards the lamp
+    vec2 ls = normalize(LDIR.xy) * rW / vec2(W, H);
+    float h1 = hmap(f + ls * 0.75, W, H), h2 = hmap(f + ls * 1.7, W, H);
+    float shd = smoothstep(0.0, 0.45 * rW, h1 - bZ - 0.75 * rW * 0.62) * 0.55 + smoothstep(0.0, 0.6 * rW, h2 - bZ - 1.7 * rW * 0.62) * 0.45;
+    ao *= 1.0 - 0.62 * shd;
+    vec3 yc = shadeYarn(alb, bS, bL, bT, bTilt, detail, ao, bSeed, bend) * lamp;
+    yc *= 1.0 + 0.5 * bB.a;
+    col = mix(col, yc, bCov);
+  }
+  if (fuzz > 0.0) {
+    // loose fibres standing off the yarn
+    float fn = vnoise(f * vec2(46.0, 37.0) + 5.0) * 0.6 + vnoise(f * vec2(19.0, 23.0)) * 0.4;
+    float fa = fuzz * (1.0 - bCov) * smoothstep(0.25, 0.80, fn + fuzz * 0.40) * (0.30 + 0.60 * detail);
+    col = mix(col, toLin(fuzzCol) * lamp * 0.72, fa * 0.85);
+  }
+
+  // ---- needles ----
+  for (int n = 0; n < 2; n++) {
+    vec4 nd = uNeedle[n];
+    if (nd.w <= 0.0) continue;
+    vec2 ax = -vec2(cos(nd.z), sin(nd.z));          // from the tip back along the shaft
+    float R = 0.60 * WT;
+    for (int pass = 0; pass < 2; pass++) {
+      vec2 q = p - nd.xy;
+      float tau0 = clamp(dot(q, ax), 0.0, uNeedleLen);
+      float lift = 0.6 + tau0 * 0.045;
+      if (pass == 0) q -= vec2(0.62, 0.80) * lift * WT * 0.55;
+      float tau = clamp(dot(q, ax), 0.0, uNeedleLen);
+      vec2 off = q - ax * tau;
+      float rr = R * mix(0.22, 1.0, smoothstep(0.0, 7.0 * WT, tau));
+      float knob = smoothstep(uNeedleLen - 1.2 * WT, uNeedleLen - 0.2 * WT, tau);
+      rr *= 1.0 + 0.9 * knob;
+      float d = length(off);
+      if (pass == 0) {
+        float soft = (0.5 + lift * 0.55) * WT * 0.5;
+        col *= 1.0 - 0.52 * smoothstep(rr + soft, rr - soft * 0.6, d) * nd.w;
+      } else {
+        float cov = smoothstep(rr + aa, rr - aa, d) * nd.w;
+        if (cov > 0.0) {
+          vec2 P = vec2(ax.y, -ax.x);
+          float s = clamp(dot(off, P) / rr, -1.0, 1.0);
+          vec3 N = normalize(vec3(P * s, sqrt(max(1.0 - s * s, 0.0)) + 0.05));
+          float gr = vnoise(vec2(tau / WT * 0.5, s * 2.2 + float(n) * 9.0));
+          vec3 alb = mix(vec3(0.60, 0.40, 0.20), vec3(0.80, 0.60, 0.36), gr) * mix(1.0, 0.72, knob);
+          float nl = clamp((dot(N, LDIR) + 0.25) / 1.25, 0.0, 1.0);
+          vec3 Hh = normalize(LDIR + vec3(0.0, 0.0, 1.0));
+          float sp = pow(max(dot(N, Hh), 0.0), 70.0);
+          vec3 nc = alb * (KEY * nl * 1.25 + AMB * 0.30) * lamp + KEY * sp * 0.55 * lamp;
+          col = mix(col, nc, cov);
+        }
+      }
+    }
+  }
+
+  // window edges fall off into the dark
+  vec2 vq = pc / uView - 0.5;
+  col *= 1.0 - 0.55 * smoothstep(0.35, 0.95, length(vq * vec2(1.0, 0.92)) * 1.25);
+  o = vec4(finish(col, gl_FragCoord.xy), 1.0);
+}
+`;
+
+// Loose yarn: the thread, the strand you pull and the heap, drawn as ribbons.
+const VS_YARN = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec4 aPT;     // position, tangent
+layout(location = 1) in vec4 aSD;     // side, length along, stitch number, order
+layout(location = 2) in float aW;     // width scale
+uniform vec2 uOrigin; uniform float uScale; uniform float uHalf;
+uniform vec3 uCam; uniform vec2 uView; uniform vec2 uGrid;
+uniform sampler2D uTo;
+uniform float uCount;
+out float vS; out float vL; out vec2 vT; out vec3 vCol; out float vAge; out vec2 vP; out float vSeed;
+const float SK = 1.7;
+void main() {
+  vec2 T = normalize(aPT.zw + 1e-6);
+  vec2 Nn = vec2(T.y, -T.x);
+  vec2 pos = uOrigin + aPT.xy * uScale + Nn * aSD.x * uHalf * SK * aW;
+  vS = aSD.x * SK; vL = aSD.y * uScale / (2.0 * uHalf); vT = T; vP = pos;
+  int cols = int(uGrid.x);
+  int k = clamp(int(aSD.z), 0, cols * int(uGrid.y) - 1);
+  int j = k / cols, ii = k - j * cols;
+  int i = (j & 1) == 0 ? cols - 1 - ii : ii;
+  vCol = texelFetch(uTo, ivec2(i, j), 0).rgb;
+  vAge = uCount - aSD.w;
+  vSeed = fract(aSD.z * 0.137);
+  vec2 sc = (pos - uCam.xy) * uCam.z + uView * 0.5;
+  gl_Position = vec4(sc.x / uView.x * 2.0 - 1.0, 1.0 - sc.y / uView.y * 2.0, 0.0, 1.0);
+}
+`;
+const FS_YARN = GLSL_COMMON + `
+in float vS; in float vL; in vec2 vT; in vec3 vCol; in float vAge; in vec2 vP; in float vSeed;
+uniform float uHalf; uniform float uPx; uniform float uHeap;
+out vec4 o;
+void main() {
+  float a = abs(vS);
+  vec2 T = normalize(vT);
+  float lamp = lampAt(vP);
+  float bury = uHeap * (1.0 - exp(-max(vAge, 0.0) / 1700.0));
+  if (a > 1.0) {
+    vec2 P = vec2(T.y, -T.x) * sign(vS);
+    float side = clamp(0.35 + 0.9 * dot(P, vec2(0.62, 0.78)), 0.0, 1.0);
+    float sh = smoothstep(1.7, 1.0, a);
+    o = vec4(0.0, 0.0, 0.0, sh * sh * 0.42 * side);
+    return;
+  }
+  float detail = smoothstep(2.2, 6.5, 2.0 * uHalf / uPx);
+  float ao = mix(1.0, 0.30, bury);
+  vec3 c = shadeYarn(toLin(vCol), vS, vL, T, 0.0, detail, ao, vSeed, vec2(0.0)) * lamp;
+  float cov = smoothstep(1.0, 1.0 - 1.5 * uPx / uHalf, a);
+  // fibres at the edge
+  float fn = vnoise(vec2(vL * 7.0, vS * 3.0 + vSeed * 50.0));
+  cov *= mix(1.0, smoothstep(0.15, 0.6, fn + (1.0 - a) * 2.2), detail * 0.8);
+  vec3 f = finish(c, gl_FragCoord.xy);
+  o = vec4(f * cov, cov);
+}
+`;
+const FS_BLOB = `#version 300 es
+precision highp float;
+uniform vec4 uBlob;  // x, y, radius, strength (device px)
+out vec4 o;
+void main() { vec2 d = (gl_FragCoord.xy - uBlob.xy) / uBlob.z; float a = exp(-dot(d, d) * 2.2) * uBlob.w; o = vec4(0.0, 0.0, 0.0, a); }
+`;
+</script>
+<script>
+// Knitted Page engine. A live web page, drawn as knitting: every stitch takes its colour from the page.
+(() => {
+'use strict';
+const $ = (id) => document.getElementById(id);
+const canvas = $('stage'), page = $('page'), mount = $('mount'), card = $('card'), hint = $('hint');
+const COLS = 320, ROWS = 250, NST = COLS * ROWS, DW = 5, DH = 4;      // design px per stitch
+const TABLE = 9;                                                         // design px per unit of the table and needles
+
+// the border pattern, one stitch per square (also in the plain fallback)
+(() => {
+  const tile = [
+    '000000000000',
+    '.....11.....',
+    '....1111....',
+    '0..11..11..0',
+    '0.11.00.11.0',
+    '0..11..11..0',
+    '....1111....',
+    '.....11.....',
+    '000000000000'];
+  const sh = [[], []];
+  for (let y = 0; y < tile.length; y++) for (let x = 0; x < COLS; x++) { const c = tile[y][x % 12]; if (c !== '.') sh[+c].push(`${(x + 1) * DW}px ${y * DH}px 0 0`); }
+  document.querySelectorAll('.band .p0').forEach((el) => { el.style.boxShadow = sh[0].join(','); });
+  document.querySelectorAll('.band .p1').forEach((el) => { el.style.boxShadow = sh[1].join(','); });
+})();
+document.querySelectorAll('input[name="yarn"]').forEach((el) => el.addEventListener('change', () => {
+  card.classList.remove('y0', 'y1', 'y2', 'y3'); card.classList.add(el.value);
+  document.dispatchEvent(new Event('yarnchange'));
+}));
+
+// ------------------------------------------------------------------ can this browser knit?
+// Decided only by probing for the feature itself, never by browser name or version.
+const HASH = (location.hash || '') + (window.KNIT_TEST || '');
+let gl = null;
+if (!/flat/.test(HASH)) gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+const HAS_SUB = !!gl && typeof gl.texElementSubImage2D === 'function';
+const HAS_IMG = !!gl && typeof gl.texElementImage2D === 'function';
+if (!gl || (!HAS_SUB && !HAS_IMG)) {
+  // No HTML-in-Canvas here: show the same page unknitted, so it still works.
+  document.body.insertBefore(page, canvas); canvas.remove(); page.classList.add('flat');
+  hint.textContent = 'This browser cannot knit yet (needs Chrome or Edge 157+). Showing the plain page.';
+  const fit = () => {
+    const w = innerWidth, h = innerHeight, mx = Math.max(16, w * 0.03), mt = Math.max(16, h * 0.03), mb = Math.max(64, h * 0.08);
+    const z = Math.max(0.2, Math.min((w - 2 * mx) / (COLS * DW), (h - mt - mb) / (ROWS * DH)));
+    mount.style.left = Math.round((w - COLS * DW * z) / 2) + 'px'; mount.style.top = Math.round(mt + (h - mt - mb - ROWS * DH * z) / 2) + 'px';
+    card.style.zoom = String(z);
+    window.dispatchEvent(new Event('cardresize'));
+  };
+  addEventListener('resize', fit); fit();
+  $('unravel').disabled = true;
+  window.__knit = { flat: true };
+  return;
+}
+
+const TEST = { manual: /manual/.test(HASH), nointro: /nointro/.test(HASH), q: 0, t: 0 };
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ------------------------------------------------------------------ the knitting, as numbers
+const orderOf = (i, j) => j * COLS + ((j & 1) === 0 ? COLS - 1 - i : i);
+const S = { w: 1, h: 1, ratio: 1, z: 1, cx: 0, cy: 0, cw: 1600, ch: 1000, W: 5, H: 4, T: 9, q: 1 };
+function stitchPos(k) {
+  k = Math.max(0, Math.min(NST - 1, Math.floor(k)));
+  const j = Math.floor(k / COLS), ii = k - j * COLS, i = (j & 1) === 0 ? COLS - 1 - ii : ii;
+  return [S.cx + (i + 0.5) * S.W, S.cy + (j + 0.05) * S.H, i, j];
+}
+
+// ------------------------------------------------------------------ GL plumbing
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + '\n' + src.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n'));
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram(); gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); const name = info.name.replace(/\[0\]$/, ''); u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+const progDown = program(VS_FULL, FS_DOWN), progFab = program(VS_FULL, FS_FABRIC), progYarn = program(VS_YARN, FS_YARN), progBlob = program(VS_FULL, FS_BLOB);
+const vaoFull = gl.createVertexArray();
+function tex(unit, filter, wrap) {
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.NEAREST ? gl.NEAREST : gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  return t;
+}
+// units: 0 noise, 1 page, 2 from, 3 to, 4 stitch target, 5 scene
+(() => {
+  const n = 256, d = new Uint8Array(n * n * 4); let s = 1234567;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < n * n * 4; i++) d[i] = Math.floor(rnd() * 256);
+  tex(0, gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, d); gl.generateMipmap(gl.TEXTURE_2D);
+})();
+const bufFrom = new Uint8Array(NST * 4), bufTo = new Uint8Array(NST * 4), target = new Uint8Array(NST * 4), readBuf = new Uint8Array(NST * 4);
+const texFrom = tex(2, gl.NEAREST, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, COLS, ROWS, 0, gl.RGBA, gl.UNSIGNED_BYTE, bufFrom);
+const texTo = tex(3, gl.NEAREST, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, COLS, ROWS, 0, gl.RGBA, gl.UNSIGNED_BYTE, bufTo);
+const texSt = tex(4, gl.NEAREST, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, COLS, ROWS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+const fboSt = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fboSt); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texSt, 0);
+let texScene = null, fboScene = gl.createFramebuffer(), sceneW = 0, sceneH = 0;
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+// ------------------------------------------------------------------ the page texture
+let texPage = null, pageTW = 0, pageTH = 0, pageReady = false, pageFresh = false, pageErr = 0;
+function allocPage(w, h) {
+  if (w === pageTW && h === pageTH && texPage) return;
+  if (texPage) gl.deleteTexture(texPage);
+  texPage = tex(1, gl.LINEAR_MIPMAP_LINEAR, gl.CLAMP_TO_EDGE); pageTW = w; pageTH = h;
+  if (HAS_SUB) gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(w, h))) + 1, gl.RGBA8, w, h);
+  pageReady = false;
+}
+function uploadPage() {
+  if (!texPage) return;
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texPage);
+  try {
+    // the size is given, so the browser fits its picture of the page to this texture whatever the screen's pixel ratio
+    if (HAS_SUB) gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, page, { width: pageTW, height: pageTH });
+    else gl.texElementImage2D(gl.TEXTURE_2D, gl.RGBA8, page, { width: pageTW, height: pageTH });
+    const err = gl.getError();
+    if (err) { pageErr++; return; }
+    gl.generateMipmap(gl.TEXTURE_2D);
+    pageReady = true; pageFresh = true;
+  } catch (err) { pageErr++; /* no picture yet; the next paint event brings one */ }
+}
+canvas.onpaint = () => { uploadPage(); wake(); if (sceneW && !TEST.manual) present(); };
+try { if (canvas.updateElementGeometry) canvas.updateElementGeometry(page, { canvasTransform: new DOMMatrix() }); } catch (err) { /* older builds */ }
+
+// ------------------------------------------------------------------ clock
+let tNow = 0, lastReal = performance.now();
+let awake = 0;
+function wake() { awake = 3; }
+
+// ------------------------------------------------------------------ reading the page into stitches
+const t0 = new Float32Array(NST).fill(NaN);          // when each stitch starts being re-knitted
+const dur = new Float32Array(NST);
+let active = [], isActive = new Uint8Array(NST), firstRead = true, texDirty = false;
+let sweep = null;
+const changedByRow = [];
+for (let j = 0; j < ROWS; j++) changedByRow.push([]);
+function readStitches() {
+  pageFresh = false;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboSt); gl.viewport(0, 0, COLS, ROWS);
+  gl.useProgram(progDown.p); gl.bindVertexArray(vaoFull);
+  gl.uniform1i(progDown.u.uPage, 1);
+  gl.uniform4f(progDown.u.uCardUV, S.cx / S.w, S.cy / S.h, S.cw / S.w, S.ch / S.h);
+  gl.uniform2f(progDown.u.uGrid, COLS, ROWS);
+  gl.uniform1f(progDown.u.uLod, Math.max(0, Math.log2(Math.max(1, S.W * pageTW / S.w / 4)) - 1));
+  gl.disable(gl.BLEND); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.readPixels(0, 0, COLS, ROWS, gl.RGBA, gl.UNSIGNED_BYTE, readBuf);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (firstRead) {
+    firstRead = false;
+    for (let k = 0; k < NST; k++) { const o = k * 4; target[o] = bufTo[o] = bufFrom[o] = readBuf[o]; target[o + 1] = bufTo[o + 1] = bufFrom[o + 1] = readBuf[o + 1]; target[o + 2] = bufTo[o + 2] = bufFrom[o + 2] = readBuf[o + 2]; bufFrom[o + 3] = 255; bufTo[o + 3] = 0; }
+    texDirty = true; return;
+  }
+  let rowsHit = 0;
+  for (let j = 0; j < ROWS; j++) {
+    const list = changedByRow[j]; list.length = 0;
+    for (let i = 0; i < COLS; i++) {
+      const o = (j * COLS + i) * 4;
+      const d = Math.abs(readBuf[o] - target[o]) + Math.abs(readBuf[o + 1] - target[o + 1]) + Math.abs(readBuf[o + 2] - target[o + 2]);
+      if (d > 9) list.push(i);
+    }
+    if (list.length) rowsHit++;
+  }
+  if (!rowsHit) return;
+  // knit the change in: bottom row first, each row from one side to the other, turning at the end like real knitting
+  const rowLag = Math.min(0.010, 0.45 / rowsHit);
+  let rank = 0, total = 0;
+  const sw = { t0: tNow, t1: tNow, rows: [] };
+  for (let j = ROWS - 1; j >= 0; j--) {
+    const list = changedByRow[j]; if (!list.length) continue;
+    const x0 = list[0], x1 = list[list.length - 1], span = x1 - x0 + 1;
+    const rowDur = Math.min(0.40, Math.max(0.05, span * 0.007));
+    const fwd = (j & 1) === 1;
+    const base = tNow + rank * rowLag; rank++;
+    sw.rows.push([j, x0, x1, fwd, base, rowDur]); sw.t1 = base + rowDur; total += list.length;
+    for (let n = 0; n < list.length; n++) {
+      const i = list[n], idx = j * COLS + i, o = idx * 4;
+      // what is showing now becomes the old colour
+      if (bufFrom[o + 3] >= 128) { bufFrom[o] = bufTo[o]; bufFrom[o + 1] = bufTo[o + 1]; bufFrom[o + 2] = bufTo[o + 2]; }
+      bufFrom[o + 3] = 0; bufTo[o + 3] = 0;
+      bufTo[o] = target[o] = readBuf[o]; bufTo[o + 1] = target[o + 1] = readBuf[o + 1]; bufTo[o + 2] = target[o + 2] = readBuf[o + 2];
+      t0[idx] = base + (fwd ? i - x0 : x1 - i) / span * rowDur; dur[idx] = 0.15;
+      if (!isActive[idx]) { isActive[idx] = 1; active.push(idx); }
+    }
+  }
+  if (total >= 60) sweep = sw;
+  texDirty = true;
+}
+// where the yarn is being worked right now, for the strand that feeds it
+function sweepFront() {
+  if (!sweep || tNow > sweep.t1 + 0.12) { sweep = null; return null; }
+  let row = sweep.rows[0];
+  for (const r of sweep.rows) { if (r[4] <= tNow) row = r; else break; }
+  const u = Math.max(0, Math.min(1, (tNow - row[4]) / row[5])), x = row[3] ? row[1] + (row[2] - row[1]) * u : row[2] - (row[2] - row[1]) * u;
+  const fade = Math.min(1, (tNow - sweep.t0) / 0.10, (sweep.t1 + 0.12 - tNow) / 0.12);
+  return [S.cx + (x + 0.5) * S.W, S.cy + (row[0] + 0.5) * S.H, row[0] * COLS + ((row[0] & 1) === 0 ? COLS - 1 - Math.round(x) : Math.round(x)), Math.max(0, fade)];
+}
+function stepStitches() {
+  if (!active.length) return;
+  let w = 0;
+  for (let n = 0; n < active.length; n++) {
+    const idx = active[n], o = idx * 4;
+    const p = (tNow - t0[idx]) / dur[idx];
+    if (p >= 1) { bufFrom[o + 3] = 255; bufTo[o + 3] = 0; isActive[idx] = 0; continue; }
+    if (p > 0) { const e = p * p * (3 - 2 * p); bufFrom[o + 3] = Math.round(e * 255); bufTo[o + 3] = Math.round(Math.sin(Math.PI * p) * 255); }
+    active[w++] = idx;
+  }
+  active.length = w; texDirty = true;
+}
+function uploadStitches() {
+  if (!texDirty) return; texDirty = false;
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texFrom); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, COLS, ROWS, gl.RGBA, gl.UNSIGNED_BYTE, bufFrom);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, texTo); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, COLS, ROWS, gl.RGBA, gl.UNSIGNED_BYTE, bufTo);
+  sceneDirty = true;
+}
+
+// ------------------------------------------------------------------ loose yarn as ribbons
+const STRIDE = 9;
+function makeRibbonBuffer(maxPts) {
+  const vao = gl.createVertexArray(), vbo = gl.createBuffer(), data = new Float32Array(maxPts * 2 * STRIDE);
+  gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, STRIDE * 4, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE * 4, 16);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, STRIDE * 4, 32);
+  gl.bindVertexArray(null);
+  return { vao, vbo, data, n: 0 };
+}
+// pts: flat [x, y, ...]; kOf(i) gives the stitch number for colour; wOf(i) the width scale
+function fillRibbon(rb, pts, count, kOf, wOf, nOf, start) {
+  const d = rb.data; let o = (start || 0) * 2 * STRIDE, len = 0;
+  for (let i = 0; i < count; i++) {
+    const x = pts[i * 2], y = pts[i * 2 + 1];
+    const a = Math.max(0, i - 1), b = Math.min(count - 1, i + 1);
+    let tx = pts[b * 2] - pts[a * 2], ty = pts[b * 2 + 1] - pts[a * 2 + 1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+    if (i > 0) len += Math.hypot(x - pts[i * 2 - 2], y - pts[i * 2 - 1]);
+    const k = kOf(i, len), wd = wOf ? wOf(i) : 1, nn = nOf ? nOf(i) : 1e9;
+    for (let s = -1; s <= 1; s += 2) { d[o++] = x; d[o++] = y; d[o++] = tx; d[o++] = ty; d[o++] = s; d[o++] = len; d[o++] = k; d[o++] = nn; d[o++] = wd; }
+  }
+  return (start || 0) + count;
+}
+// the heap: one long tangled line, laid down in order, in table units around (0,0)
+const HEAP_N = 30000, heapPts = new Float32Array(HEAP_N * 2), heap = makeRibbonBuffer(HEAP_N);
+(() => {
+  let s = 99991; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const tab = new Float32Array(1024); for (let i = 0; i < 1024; i++) tab[i] = rnd();
+  const n1 = (x) => { const i = Math.floor(x), f = x - i, a = tab[i & 1023], b = tab[(i + 1) & 1023], u = f * f * (3 - 2 * f); return a + (b - a) * u; };
+  let phi = 0, dir = 1, ang = 0;
+  for (let n = 0; n < HEAP_N; n++) {
+    const u = n / HEAP_N;
+    const R = 2.5 + 19.0 * Math.sqrt(u);
+    ang += 0.010 + 0.03 * (n1(n * 0.0021 + 40) - 0.35);
+    const cr = R * (0.05 + 0.95 * Math.pow(n1(n * 0.0037 + 7), 0.75));
+    const ca = ang + 5 * n1(n * 0.0009 + 90);
+    const cx = cr * Math.cos(ca), cy = cr * Math.sin(ca) * 0.84;
+    const lr = 1.6 + 3.4 * n1(n * 0.011 + 3);
+    phi += dir * 0.5 / lr;
+    const ex = 0.7 + 0.6 * n1(n * 0.006 + 200);
+    let x = cx + lr * Math.cos(phi) * ex, y = cy + lr * Math.sin(phi) * 0.88;
+    // the crimp that unravelled yarn keeps: one wave for every stitch it used to be
+    const cw = Math.sin(n * 0.5 * 6.2831853 / 2.5) * (0.13 + 0.12 * n1(n * 0.03 + 500));
+    x += Math.cos(phi) * cw; y += Math.sin(phi) * cw;
+    heapPts[n * 2] = x; heapPts[n * 2 + 1] = y;
+  }
+  fillRibbon(heap, heapPts, HEAP_N, (i) => Math.floor(i / HEAP_N * NST), null, (i) => i);
+  gl.bindBuffer(gl.ARRAY_BUFFER, heap.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, heap.data);
+})();
+const strand = makeRibbonBuffer(1400), strandPts = new Float32Array(1400 * 2);
+
+// ------------------------------------------------------------------ state
+const K = {
+  mode: 'boot',             // boot, intro, idle, pull, auto, hold, knit
+  U: 0, speed: 0, heapShown: 0,
+  cam: { x: 0, y: 0, z: 1 }, introT: 0,
+  dent: { x: -999, y: -999, d: 0, td: 0, tx: -999, ty: -999, press: 0 },
+  needle: [{ x: 0, y: 0, a: 0, v: 0 }, { x: 0, y: 0, a: 0, v: 0 }], needleOn: 0, nx: 0, ny: 0,
+  hand: { x: 0, y: 0, on: false }, pulled: false, holdT: 0, autoT: 0,
+};
+let sceneDirty = true;
+// the loose thread: a little rope (its pieces are in table units, so it stays a hand-sized thread whatever the stitch size)
+const RN = 20, rope = { x: new Float32Array(RN), y: new Float32Array(RN), px: new Float32Array(RN), py: new Float32Array(RN), seg: 9, pinEnd: false, ex: 0, ey: 0, rest: true, energy: 1 };
+function ropeReset() {
+  const a = stitchPos(K.U); rope.seg = S.T * 1.05; rope.pinEnd = false;
+  // it lies on the table beside the cloth, in a lazy curve
+  const room = Math.max(1.6, Math.min(5.5, (S.w - S.cx - S.cw) / S.T - 1.2));
+  for (let i = 0; i < RN; i++) {
+    const u = i / (RN - 1);
+    rope.x[i] = rope.px[i] = a[0] + S.T * (0.35 + room * (0.62 * Math.sin(Math.min(1, u * 3.2) * 1.5708) + 0.30 * Math.sin(u * 5.2) * u));
+    rope.y[i] = rope.py[i] = a[1] + S.T * (u * 18.5 - 1.3 * Math.sin(u * 3.1));
+  }
+  rope.energy = 1;
+}
+function ropeStep(dt, ax, ay) {
+  const g = 0, damp = 0.80, n = RN; let en = 0;
+  for (let i = 1; i < n; i++) {
+    if (rope.pinEnd && i === n - 1) continue;
+    const vx = (rope.x[i] - rope.px[i]) * damp, vy = (rope.y[i] - rope.py[i]) * damp;
+    rope.px[i] = rope.x[i]; rope.py[i] = rope.y[i];
+    rope.x[i] += vx; rope.y[i] += vy + g * dt * dt;
+    en += vx * vx + vy * vy;
+  }
+  for (let it = 0; it < 10; it++) {
+    rope.x[0] = ax; rope.y[0] = ay;
+    if (rope.pinEnd) { rope.x[n - 1] = rope.ex; rope.y[n - 1] = rope.ey; }
+    for (let i = 0; i < n - 1; i++) {
+      let dx = rope.x[i + 1] - rope.x[i], dy = rope.y[i + 1] - rope.y[i]; const d = Math.hypot(dx, dy) || 1e-6, df = (d - rope.seg) / d * 0.5;
+      const m0 = i === 0 ? 0 : 1, m1 = (rope.pinEnd && i + 1 === n - 1) ? 0 : 1, mt = m0 + m1; if (!mt) continue;
+      rope.x[i] += dx * df * 2 * m0 / mt; rope.y[i] += dy * df * 2 * m0 / mt;
+      rope.x[i + 1] -= dx * df * 2 * m1 / mt; rope.y[i + 1] -= dy * df * 2 * m1 / mt;
+    }
+  }
+  // it lies on the table: stop it swinging for ever
+  rope.energy = en / (S.T * S.T);
+}
+
+// ------------------------------------------------------------------ layout
+function layout() {
+  const r = canvas.getBoundingClientRect();
+  S.w = Math.max(1, r.width); S.h = Math.max(1, r.height);
+  let ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const maxPx = 4.4e6; if (S.w * S.h * ratio * ratio > maxPx) ratio = Math.sqrt(maxPx / (S.w * S.h));
+  S.ratio = ratio;
+  const w = Math.round(S.w * ratio), h = Math.round(S.h * ratio);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const mx = Math.max(34, S.w * 0.045), mt = Math.max(24, S.h * 0.04), mb = Math.max(64, S.h * 0.08);
+  S.z = Math.max(0.2, Math.min((S.w - 2 * mx) / (COLS * DW), (S.h - mt - mb) / (ROWS * DH)));
+  S.cw = COLS * DW * S.z; S.ch = ROWS * DH * S.z; S.W = DW * S.z; S.H = DH * S.z; S.T = TABLE * S.z;
+  S.cx = Math.round((S.w - S.cw) / 2); S.cy = Math.round(mt + (S.h - mt - mb - S.ch) / 2);
+  mount.style.left = S.cx + 'px'; mount.style.top = S.cy + 'px'; card.style.zoom = String(S.z);
+  const tw = Math.min(4096, Math.max(256, Math.round(S.w * 1.5))), th = Math.max(1, Math.round(S.h * tw / S.w));
+  allocPage(tw, th);
+  allocScene();
+  K.cam.x = S.w / 2; K.cam.y = S.h / 2;
+  if (K.mode !== 'boot') ropeReset();
+  if (canvas.requestPaint) canvas.requestPaint();
+  uploadPage();
+  sceneDirty = true; wake();
+  window.dispatchEvent(new Event('cardresize'));
+}
+function allocScene() {
+  const q = TEST.q || S.q;
+  const w = Math.max(2, Math.round(canvas.width * q)), h = Math.max(2, Math.round(canvas.height * q));
+  if (w === sceneW && h === sceneH) return;
+  if (texScene) gl.deleteTexture(texScene);
+  texScene = tex(5, gl.LINEAR, gl.CLAMP_TO_EDGE); sceneW = w; sceneH = h;
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboScene); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texScene, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  sceneDirty = true;
+}
+new ResizeObserver(layout).observe(canvas);
+matchMedia('(resolution: 1dppx)').addEventListener('change', layout);
+$('unravel').addEventListener('click', () => { if (K.mode === 'idle') startAuto(); });
+
+// ------------------------------------------------------------------ pointer: the cloth gives, the thread pulls
+function ropeDist(x, y) { let best = 1e9; for (let i = 0; i < RN; i++) best = Math.min(best, Math.hypot(rope.x[i] - x, rope.y[i] - y)); return best; }
+function local(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+const onMap = (e) => e.target instanceof Element && !!e.target.closest('#map');
+window.addEventListener('pointermove', (e) => {
+  const [x, y] = local(e);
+  if (K.mode === 'pull') { K.hand.x = x; K.hand.y = y; wake(); return; }
+  K.dent.tx = x; K.dent.ty = y;
+  const inside = x > S.cx && x < S.cx + S.cw && y > S.cy && y < S.cy + S.ch;
+  K.dent.td = inside && K.mode === 'idle' && !onMap(e) ? 1 : 0;
+  canvas.classList.toggle('grab', K.mode === 'idle' && ropeDist(x, y) < 16);
+  wake();
+}, true);
+window.addEventListener('pointerdown', (e) => {
+  const [x, y] = local(e);
+  if (K.mode === 'intro') { skipIntro(); }
+  if (K.mode === 'idle' && ropeDist(x, y) < 18) {
+    e.preventDefault(); e.stopPropagation();
+    K.mode = 'pull'; K.hand.x = x; K.hand.y = y; K.speed = 0;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+    canvas.classList.add('pull'); page.style.pointerEvents = 'none'; K.dent.td = 0;
+    wake(); return;
+  }
+  if (!onMap(e)) K.dent.press = 1;
+  wake();
+  netDown(e);
+}, true);
+function endPull() {
+  if (K.mode !== 'pull') return;
+  canvas.classList.remove('pull'); canvas.classList.remove('grab');
+  if (K.U > 0) { K.mode = 'knit'; K.pulled = true; hint.classList.add('gone'); }
+  else { K.mode = 'idle'; page.style.pointerEvents = ''; rope.pinEnd = false; }
+  wake();
+}
+window.addEventListener('pointerup', (e) => { K.dent.press = 0; endPull(); netUp(e); wake(); }, true);
+window.addEventListener('pointercancel', () => { K.dent.press = 0; endPull(); }, true);
+window.addEventListener('blur', () => { K.dent.td = 0; });
+document.addEventListener('pointerleave', () => { K.dent.td = 0; wake(); });
+
+// Safety net: if the browser says a press landed on nothing while the picture shows a control there, work the control.
+let netPick = null;
+function pickAt(cx, cy) {
+  const els = card.querySelectorAll('[data-live]');
+  for (const el of els) { const r = el.getBoundingClientRect(); if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) return el; }
+  return null;
+}
+function netDown(e) {
+  netPick = null;
+  if (K.mode !== 'idle') return;
+  const pick = pickAt(e.clientX, e.clientY);
+  if (pick && !(e.target instanceof Node && pick.contains(e.target))) netPick = pick;
+}
+function netUp(e) {
+  const pick = netPick; netPick = null;
+  if (!pick || pickAt(e.clientX, e.clientY) !== pick) return;
+  const inp = pick.matches('button') ? pick : pick.querySelector('input');
+  if (inp) inp.click();
+}
+
+function startAuto() {
+  K.mode = 'auto'; K.autoT = 0; K.speed = 0; page.style.pointerEvents = 'none'; K.dent.td = 0;
+  K.hand.x = rope.x[RN - 1]; K.hand.y = rope.y[RN - 1];
+  hint.classList.add('gone'); wake();
+}
+function skipIntro() {
+  if (K.mode !== 'intro') return;
+  K.U = 0; K.cam.z = 1; K.cam.x = S.w / 2; K.cam.y = S.h / 2; K.mode = 'idle'; K.needleOn = 0; page.style.pointerEvents = '';
+  ropeReset(); sceneDirty = true;
+}
+
+// ------------------------------------------------------------------ one step of everything
+const heapAt = () => [S.cx + S.cw - 24 * S.T, S.cy + S.ch - 22 * S.T * 0.8];
+function heapTop() {
+  const n = Math.max(0, Math.min(HEAP_N - 1, K.heapShown - 1)), c = heapAt();
+  return [c[0] + heapPts[n * 2] * S.T, c[1] + heapPts[n * 2 + 1] * S.T];
+}
+function frontPos() {
+  const kp = stitchPos(K.U), rowsPerSec = K.speed / COLS;
+  const sweep = S.cx + S.cw * (0.5 + 0.46 * Math.sin(tNow * 11.0));
+  const m = Math.max(0, Math.min(1, (rowsPerSec - 3) / 5));
+  return [kp[0] + (sweep - kp[0]) * m, kp[1]];
+}
+const ease = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+function update(dt) {
+  if (pageFresh && pageReady) readStitches();
+  stepStitches();
+
+  const U0 = K.U;
+  if (K.mode === 'boot' && !firstRead && fontsReady) {
+    if (TEST.nointro || REDUCED) { K.mode = 'idle'; K.U = 0; ropeReset(); }
+    else { K.mode = 'intro'; K.U = NST * 0.70; K.introT = 0; page.style.pointerEvents = 'none'; }
+    sceneDirty = true;
+  }
+  if (K.mode === 'intro') {
+    K.introT += dt;
+    K.speed = Math.max(300, K.U / 0.50); K.U = Math.max(0, K.U - K.speed * dt);
+    const u = ease(K.introT / 2.5), kp = stitchPos(K.U);
+    K.cam.z = 1 + 2.3 * (1 - u) * (1 - u);
+    const fx = S.cx + S.cw * 0.40, fy = kp[1] + S.H * 4;
+    K.cam.x = fx + (S.w / 2 - fx) * u; K.cam.y = fy + (S.h / 2 - fy) * u;
+    if (K.U <= 0 && K.introT > 2.5) { K.mode = 'idle'; K.cam.z = 1; K.cam.x = S.w / 2; K.cam.y = S.h / 2; page.style.pointerEvents = ''; ropeReset(); }
+    sceneDirty = true; wake();
+  } else if (K.mode === 'pull' || K.mode === 'auto') {
+    const a = stitchPos(K.U);
+    if (K.mode === 'auto') {
+      K.autoT += dt;
+      const tx = S.cx + S.cw + Math.min(S.w - S.cx - S.cw - 12, 6 * S.T), ty = S.cy + S.ch * 0.42, u = ease(K.autoT / 0.7);
+      K.hand.x += (tx - K.hand.x) * Math.min(1, dt * 7) * u; K.hand.y += (ty - K.hand.y) * Math.min(1, dt * 7) * u;
+    }
+    const d = Math.hypot(K.hand.x - a[0], K.hand.y - a[1]), free = RN * S.T * 1.05;
+    let vmax = 0;
+    // stitches per second, scaled so a full unravel takes as long as it did with the coarser knit
+    const sc = NST / 9600;
+    if (K.mode === 'auto') vmax = (9000 * ease(K.autoT / 2.2) + 260) * sc;
+    else if (d > free * 0.92 || K.U > 0) { const T = Math.max(0, Math.min(1, (d - free * 0.6) / (S.h * 0.45))); vmax = d > free * 0.8 ? (160 + 7000 * T * T) * sc : 0; }
+    K.speed += (vmax - K.speed) * Math.min(1, dt * 5);
+    K.U = Math.min(NST, K.U + K.speed * dt);
+    rope.pinEnd = true; rope.ex = K.hand.x; rope.ey = K.hand.y; rope.seg = Math.max(S.T * 1.05, d / (RN - 1) * 1.01);
+    if (K.mode === 'auto' && K.U >= NST) { K.mode = 'hold'; K.holdT = 0; }
+    wake();
+  } else if (K.mode === 'hold') {
+    K.holdT += dt; if (K.holdT > 1.1) K.mode = 'knit'; wake();
+  } else if (K.mode === 'knit') {
+    K.speed = Math.max(300, K.U / 0.55); K.U = Math.max(0, K.U - K.speed * dt);
+    if (K.U <= 0) { K.mode = 'idle'; page.style.pointerEvents = ''; rope.pinEnd = false; ropeReset(); }
+    wake();
+  }
+  if (K.U !== U0) sceneDirty = true;
+  K.heapShown = K.mode === 'intro' ? 0 : Math.round(HEAP_N * Math.pow(K.U / NST, 0.85));
+
+  // needles: where the next stitch is made
+  const knitting = (K.mode === 'intro' || K.mode === 'knit') && K.U > 0;
+  K.needleOn += ((knitting ? 1 : 0) - K.needleOn) * Math.min(1, dt * (knitting ? 14 : 5));
+  if (K.needleOn > 0.002 || knitting) {
+    const fp = frontPos(), tx = fp[0], ty = fp[1];
+    if (!knitting) { /* keep the last place while they leave */ } else if (K.nx === 0) { K.nx = tx; K.ny = ty; } else { K.nx += (tx - K.nx) * Math.min(1, dt * 30); K.ny += (ty - K.ny) * Math.min(1, dt * 30); }
+    const wig = Math.sin(tNow * 46), wig2 = Math.cos(tNow * 46);
+    const out = (1 - K.needleOn) * 70 * S.T;
+    const a0 = -0.60 + 0.03 * wig2, a1 = Math.PI + 0.52 - 0.05 * wig;
+    K.needle[0].a = a0; K.needle[0].x = K.nx + Math.cos(a0) * (2.2 * S.T - out); K.needle[0].y = K.ny + Math.sin(a0) * (2.2 * S.T - out) + 0.4 * S.H; K.needle[0].v = Math.min(1, K.needleOn * 3);
+    K.needle[1].a = a1; K.needle[1].x = K.nx + Math.cos(a1) * (2.0 * S.T + wig * 0.9 * S.T - out); K.needle[1].y = K.ny + Math.sin(a1) * (2.0 * S.T + wig * 0.9 * S.T - out) + 0.2 * S.H; K.needle[1].v = Math.min(1, K.needleOn * 3);
+    sceneDirty = true; wake();
+  } else { K.needle[0].v = K.needle[1].v = 0; K.nx = 0; }
+
+  // the dent under the pointer
+  const D = K.dent, kf = Math.min(1, dt * 16);
+  const want = D.td * (0.55 + 0.45 * D.press);
+  if (Math.abs(want - D.d) > 0.002 || Math.abs(D.tx - D.x) > 0.05 || Math.abs(D.ty - D.y) > 0.05) {
+    if (D.d < 0.01) { D.x = D.tx; D.y = D.ty; }
+    D.x += (D.tx - D.x) * kf; D.y += (D.ty - D.y) * kf; D.d += (want - D.d) * Math.min(1, dt * 9);
+    if (D.d > 0.003 || want > 0) { sceneDirty = true; wake(); }
+  }
+
+  // the thread
+  if (K.mode === 'idle' || K.mode === 'pull' || K.mode === 'auto') {
+    const a = K.U > 0 ? frontPos() : stitchPos(0);
+    const sub = 2; for (let i = 0; i < sub; i++) ropeStep(Math.min(dt, 0.033) / sub, a[0] + S.W * 0.35, a[1]);
+    if (rope.pinEnd) {
+      // pulled tight it is simply a straight line from the cloth to the hand
+      const d = Math.hypot(rope.ex - a[0], rope.ey - a[1]), taut = Math.max(0, Math.min(1, (d / ((RN - 1) * S.T * 1.05) - 0.85) * 4));
+      for (let i = 1; i < RN - 1; i++) { const u = i / (RN - 1), tx = a[0] + (rope.ex - a[0]) * u, ty = a[1] + (rope.ey - a[1]) * u; rope.x[i] += (tx - rope.x[i]) * 0.7 * taut; rope.y[i] += (ty - rope.y[i]) * 0.7 * taut; rope.px[i] = rope.x[i]; rope.py[i] = rope.y[i]; }
+    }
+    if (rope.energy > 0.0004 || rope.pinEnd) wake();
+  }
+}
+
+// ------------------------------------------------------------------ drawing
+function drawScene() {
+  sceneDirty = false;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fboScene); gl.viewport(0, 0, sceneW, sceneH);
+  gl.useProgram(progFab.p); gl.bindVertexArray(vaoFull); gl.disable(gl.BLEND);
+  const u = progFab.u;
+  gl.uniform1i(u.uNoise, 0); gl.uniform1i(u.uFrom, 2); gl.uniform1i(u.uTo, 3);
+  gl.uniform2f(u.uRes, sceneW, sceneH); gl.uniform1f(u.uDpr, sceneW / S.w); gl.uniform2f(u.uView, S.w, S.h);
+  gl.uniform4f(u.uCard, S.cx, S.cy, S.cw, S.ch); gl.uniform2f(u.uGrid, COLS, ROWS);
+  gl.uniform1f(u.uU, K.U); gl.uniform1f(u.uTime, tNow);
+  gl.uniform1f(u.uTableUnit, S.T);
+  gl.uniform3f(u.uCam, K.cam.x, K.cam.y, K.cam.z);
+  gl.uniform4f(u.uDent, K.dent.x, K.dent.y, 9 * S.T, K.dent.d);
+  gl.uniform4f(u.uLamp, S.w * 0.36, S.h * 0.30, Math.max(S.w, S.h) * 0.62, 0);
+  gl.uniform4fv(u.uNeedle, [K.needle[0].x, K.needle[0].y, K.needle[0].a, K.needle[0].v, K.needle[1].x, K.needle[1].y, K.needle[1].a, K.needle[1].v]);
+  gl.uniform1f(u.uNeedleLen, 62 * S.T);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function yarnUniforms(origin, scale, heapMode, count) {
+  const u = progYarn.u;
+  gl.uniform1i(u.uNoise, 0); gl.uniform1i(u.uTo, 3);
+  gl.uniform2f(u.uOrigin, origin[0], origin[1]); gl.uniform1f(u.uScale, scale); gl.uniform1f(u.uHalf, 0.25 * S.T);
+  gl.uniform3f(u.uCam, K.cam.x, K.cam.y, K.cam.z); gl.uniform2f(u.uView, S.w, S.h); gl.uniform2f(u.uGrid, COLS, ROWS);
+  gl.uniform4f(u.uLamp, S.w * 0.36, S.h * 0.30, Math.max(S.w, S.h) * 0.62, 0);
+  gl.uniform1f(u.uPx, S.w / canvas.width / K.cam.z); gl.uniform1f(u.uHeap, heapMode); gl.uniform1f(u.uCount, count);
+}
+// smooth line through the rope's points, with the crimp of worked yarn
+function ropeToPts(out, o, tension) {
+  let n = 0; const SUB = 6;
+  for (let i = 0; i < RN - 1; i++) {
+    const i0 = Math.max(0, i - 1), i3 = Math.min(RN - 1, i + 2);
+    for (let s = 0; s < SUB; s++) {
+      const t = s / SUB, t2 = t * t, t3 = t2 * t;
+      const cr = (p0, p1, p2, p3) => 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+      out[(o + n) * 2] = cr(rope.x[i0], rope.x[i], rope.x[i + 1], rope.x[i3]); out[(o + n) * 2 + 1] = cr(rope.y[i0], rope.y[i], rope.y[i + 1], rope.y[i3]); n++;
+    }
+  }
+  out[(o + n) * 2] = rope.x[RN - 1]; out[(o + n) * 2 + 1] = rope.y[RN - 1]; n++;
+  crimp(out, o, n, 0.20 * S.T * (1 - tension));
+  return n;
+}
+function crimp(out, o, n, amp) {
+  let len = 0;
+  for (let i = 1; i < n - 1; i++) {
+    const a = (o + i) * 2, tx = out[a + 2] - out[a - 2], ty = out[a + 3] - out[a - 1], tl = Math.hypot(tx, ty) || 1;
+    len += Math.hypot(out[a] - out[a - 2], out[a + 1] - out[a - 1]);
+    const c = Math.sin(len / (2.5 * S.T) * 6.2831853) * amp * Math.min(1, i / 4, (n - 1 - i) / 4);
+    out[a] += -ty / tl * c; out[a + 1] += tx / tl * c;
+  }
+}
+function curveToPts(out, o, ax, ay, bx, by, sag) {
+  const d = Math.hypot(bx - ax, by - ay), n = Math.max(8, Math.min(240, Math.round(d / 3)));
+  const mx = (ax + bx) / 2, my = (ay + by) / 2 + sag;
+  for (let i = 0; i <= n; i++) { const t = i / n, u = 1 - t; out[(o + i) * 2] = u * u * ax + 2 * u * t * mx + t * t * bx; out[(o + i) * 2 + 1] = u * u * ay + 2 * u * t * my + t * t * by; }
+  crimp(out, o, n + 1, 0.20 * S.T);
+  return n + 1;
+}
+function present() {
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fboScene); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  gl.blitFramebuffer(0, 0, sceneW, sceneH, 0, 0, canvas.width, canvas.height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  // the heap
+  if (K.heapShown > 4) {
+    const c = heapAt(), grow = Math.sqrt(K.heapShown / HEAP_N), dpr = canvas.width / S.w;
+    gl.useProgram(progBlob.p); gl.bindVertexArray(vaoFull);
+    const bx = (c[0] + S.T * 1.2 - K.cam.x) * K.cam.z + S.w / 2, by = (c[1] + S.T * 1.8 - K.cam.y) * K.cam.z + S.h / 2;
+    gl.uniform4f(progBlob.u.uBlob, bx * dpr, canvas.height - by * dpr, (5 + 23 * grow) * S.T * dpr * K.cam.z, 0.66 * Math.min(1, grow * 3));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.useProgram(progYarn.p); yarnUniforms(c, S.T, 1, K.heapShown);
+    gl.bindVertexArray(heap.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, K.heapShown * 2);
+  }
+  // the thread, or the strand being pulled or fed back
+  let n = 0; const kNow = Math.floor(K.U);
+  const draws = [];
+  if (K.mode === 'idle' || K.mode === 'pull' || K.mode === 'auto') {
+    const a = [rope.x[0], rope.y[0]], d = Math.hypot(rope.x[RN - 1] - a[0], rope.y[RN - 1] - a[1]);
+    const tension = rope.pinEnd ? Math.max(0, Math.min(1, (d / ((RN - 1) * S.T * 1.05) - 0.8) * 3)) : 0;
+    const c = ropeToPts(strandPts, n, tension * 0.85);
+    draws.push([n, c, true]); n += c;
+    if (rope.pinEnd && K.heapShown > 4) {
+      const ht = heapTop(); const dd = Math.hypot(ht[0] - K.hand.x, ht[1] - K.hand.y);
+      const c2 = curveToPts(strandPts, n, K.hand.x, K.hand.y, ht[0], ht[1], 10 + dd * 0.22);
+      draws.push([n, c2, false]); n += c2;
+    }
+  } else if ((K.mode === 'knit' && K.heapShown > 4) || (K.mode === 'intro' && K.U > 0)) {
+    const ht = K.mode === 'intro' ? [S.cx + S.cw + 30 * S.T, S.cy + S.ch * 0.9] : heapTop(), a = [K.nx || stitchPos(K.U)[0], K.ny || stitchPos(K.U)[1]]; const dd = Math.hypot(ht[0] - a[0], ht[1] - a[1]);
+    const c2 = curveToPts(strandPts, n, a[0], a[1], ht[0], ht[1], 8 + dd * 0.10);
+    draws.push([n, c2, false]); n += c2;
+  }
+  const sf = K.mode === 'idle' ? sweepFront() : null;
+  if (sf) {
+    const ex = S.w + 30, ey = sf[1] + (S.w - sf[0]) * 0.22 + 4 * S.T; const dd = Math.hypot(ex - sf[0], ey - sf[1]);
+    const c3 = curveToPts(strandPts, n, sf[0], sf[1], ex, ey, -dd * 0.10);
+    draws.push([n, c3, false, sf]); n += c3; wake();
+  }
+  if (n) {
+    let v = 0;
+    for (const [o, c, taper, sf2] of draws) {
+      const sub = strandPts.subarray(o * 2, (o + c) * 2);
+      if (sf2) v = fillRibbon(strand, sub, c, () => sf2[2], () => sf2[3], null, v);
+      else v = fillRibbon(strand, sub, c, (i, len) => Math.max(0, kNow - len / (2.6 * S.W)), taper && !rope.pinEnd ? (i) => (i > c - 4 ? 0.55 + 0.15 * (c - 1 - i) : 1) : null, null, v);
+      // a break between ribbons: repeat the last pair
+      strand.data.copyWithin(v * 2 * STRIDE, (v - 1) * 2 * STRIDE, v * 2 * STRIDE);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, strand.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, strand.data.subarray(0, v * 2 * STRIDE));
+    gl.useProgram(progYarn.p); yarnUniforms([0, 0], 1, 0, 0); gl.bindVertexArray(strand.vao);
+    let o = 0; for (const [, c] of draws) { gl.drawArrays(gl.TRIANGLE_STRIP, o * 2, c * 2); o += c; }
+  }
+  gl.disable(gl.BLEND); gl.bindVertexArray(null);
+}
+
+// ------------------------------------------------------------------ the loop
+let slow = 0, fast = 0, frames = 0;
+function tick(dt, noDraw) {
+  tNow += dt;
+  update(dt);
+  uploadStitches();
+  if (noDraw) return false;
+  const heavy = sceneDirty;
+  if (heavy) drawScene();
+  present();
+  return heavy;
+}
+function frame(ms) {
+  requestAnimationFrame(frame);
+  const real = ms - lastReal; lastReal = ms;
+  if (TEST.manual) return;
+  if (awake <= 0 && !sceneDirty && !pageFresh) return;
+  awake--;
+  const heavy = tick(Math.min(0.05, Math.max(0.001, real / 1000)));
+  // if full-size frames come slowly, draw the scene a little smaller; the canvas itself keeps its size
+  frames++;
+  if (heavy && frames > 20 && !TEST.q) {
+    if (real > 26) slow++; else if (real < 19) fast++;
+    if (slow > 24 && S.q > 0.5) { S.q = Math.max(0.5, S.q * 0.82); slow = 0; fast = 0; allocScene(); }
+    if (slow + fast > 240) { slow = 0; fast = 0; }
+  }
+}
+let fontsReady = false;
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => document.fonts.load('800 92px Outfit').catch(() => {})).then(() => { fontsReady = true; layout(); });
+setTimeout(() => { fontsReady = true; wake(); }, 1500);
+layout();
+requestAnimationFrame(frame);
+
+// outlines of every control's real position, for checking that clicks land where things look: add #hits to the address
+if (/hits/.test(HASH)) {
+  const box = document.createElement('div'); box.id = 'hits'; document.body.appendChild(box);
+  setInterval(() => { box.textContent = ''; card.querySelectorAll('[data-live], input, button, #map').forEach((el) => { const r = el.getBoundingClientRect(), i = document.createElement('i'); i.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`; box.appendChild(i); }); }, 500);
+}
+window.__knit = {
+  S, K, TEST, rope, COLS, ROWS, stitchPos, heapAt,
+  step(ms) { const n = Math.max(1, Math.round(ms / 16.6667)); for (let i = 0; i < n; i++) tick(ms / n / 1000, i < n - 1); },
+  get time() { return tNow; }, get active() { return active.length; }, get pageErr() { return pageErr; }, get ready() { return !firstRead; },
+  stitch(i, j) { const o = (j * COLS + i) * 4; return [bufTo[o], bufTo[o + 1], bufTo[o + 2]]; },
+  glError() { return gl.getError(); }, skipIntro, startAuto, layout, dirty() { sceneDirty = true; },
+  api: HAS_SUB ? 'texElementSubImage2D' : 'texElementImage2D',
+};
+})();
+</script>
+
+<script>
+// The dashboard itself: plain DOM. The knitting reads whatever it shows.
+{
+const API = {
+  cat: 'https://api.thecatapi.com/v1/images/search',
+  btc: 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd,chf&include_24hr_change=true&include_last_updated_at=true',
+  wx: (lat, lon) => `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&forecast_days=7&timezone=Europe/Zurich`,
+  stations: 'https://data.geo.admin.ch/ch.bfe.ladestellen-elektromobilitaet/data/ch.bfe.ladestellen-elektromobilitaet.json'
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const probe = document.createElement('i'); probe.hidden = true; $('card').appendChild(probe);
+const css = (v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; };   // the yarn colour now in use
+const time = (d) => d.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+async function getJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+const state = { lat: 47.3769, lon: 8.5417, label: 'Zürich HB', stations: null };
+
+// ---------------------------------------------------------------- map
+// Tiles load with CORS, so the knitting may read them (a picture from another site without it could not be knitted).
+const map = L.map('map', { preferCanvas: true, zoomControl: true, attributionControl: false }).setView([state.lat, state.lon], 14);
+L.tileLayer('https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg',
+  { maxZoom: 19, maxNativeZoom: 18, crossOrigin: 'anonymous', attribution: '© swisstopo' }).addTo(map);
+const allLayer = L.layerGroup().addTo(map), nearLayer = L.layerGroup().addTo(map);
+const me = L.marker([state.lat, state.lon], { draggable: true, zIndexOffset: 1000, title: 'Search point',
+  icon: L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [30, 30], iconAnchor: [4, 34] }) }).addTo(map);
+me.on('dragend', () => { const p = me.getLatLng(); setPlace(p.lat, p.lng, 'the pin'); });
+map.on('click', (e) => setPlace(e.latlng.lat, e.latlng.lng, 'the map point'));
+addEventListener('cardresize', () => map.invalidateSize());
+
+// ---------------------------------------------------------------- charging stations
+// Turns the BFE file (OICP format) into one entry per location. Also runs inside the worker.
+function flatten(data) {
+  const str = (v) => Array.isArray(v) ? str(v[0]) : (v && typeof v === 'object') ? (v.value ?? v.Value ?? '') : (v ?? '');
+  const groups = new Map();
+  for (const op of (data.EVSEData || [])) {
+    for (const r of (op.EVSEDataRecord || [])) {
+      const g = r.GeoCoordinates || {};
+      let lat, lon;
+      if (g.Google) [lat, lon] = String(g.Google).trim().split(/[\s,]+/).map(Number);
+      else if (g.DecimalDegree) { lat = +g.DecimalDegree.Latitude; lon = +g.DecimalDegree.Longitude; }
+      if (!isFinite(lat) || !isFinite(lon) || !lat || !lon) continue;
+      const key = lat.toFixed(5) + ',' + lon.toFixed(5);
+      let s = groups.get(key);
+      if (!s) {
+        const a = r.Address || {};
+        const street = [str(a.Street), str(a.HouseNum)].filter(Boolean).join(' ');
+        const town = [str(a.PostalCode), str(a.City)].filter(Boolean).join(' ');
+        s = { lat, lon, name: str(r.ChargingStationNames) || str(r.ChargingStationName) || op.OperatorName || 'Charging station',
+          addr: [street, town].filter(Boolean).join(', '), op: op.OperatorName || '', n: 0, kw: 0, plugs: [] };
+        groups.set(key, s);
+      }
+      s.n++;
+      for (const f of (r.ChargingFacilities || [])) { const p = parseFloat(f.power ?? f.Power); if (p > s.kw) s.kw = Math.round(p); }
+      for (const p of (r.Plugs || [])) { const t = String(p).replace(/\s*\(.*\)$/, ''); if (!s.plugs.includes(t)) s.plugs.push(t); }
+    }
+  }
+  return [...groups.values()];
+}
+const WORKER = `const flatten = ${flatten.toString()};
+self.onmessage = async (e) => {
+  try {
+    const res = await fetch(e.data);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const reader = res.body.getReader(); const parts = []; let got = 0, last = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length;
+      if (got - last > 400000) { last = got; postMessage({ type: 'progress', got }); } }
+    postMessage({ type: 'parsing', got });
+    const text = await new Blob(parts).text();
+    postMessage({ type: 'done', stations: flatten(JSON.parse(text)) });
+  } catch (err) { postMessage({ type: 'error', message: String(err && err.message || err) }); }
+};`;
+const EST = 30e6; // rough size of the file, only for the progress bar
+const bar = $('stBar').firstElementChild;
+function loadStations() {
+  $('stState').hidden = false; $('stBar').hidden = false; $('stMsg').className = ''; $('stMsg').textContent = 'Loading the Swiss charging station register…'; bar.style.width = '2%';
+  const done = (list) => { state.stations = list; drawAll(); showNearest(true); };
+  const fail = (msg) => {
+    $('stMsg').className = 'err'; $('stBar').hidden = true;
+    $('stMsg').innerHTML = 'Could not load the stations (' + esc(msg) + '). <button class="kbtn alt" id="stRetry" type="button" data-live style="height:60px;font-size:28px;margin-top:14px">Try again</button>';
+    $('stRetry').onclick = loadStations;
+  };
+  let w = null;
+  try { w = new Worker(URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' }))); } catch (e) { w = null; }
+  if (!w) { getJSON(API.stations).then((d) => done(flatten(d)), (e) => fail(e.message)); return; }
+  w.onmessage = ({ data: m }) => {
+    if (m.type === 'progress') { $('stMsg').textContent = `Loading stations… ${(m.got / 1e6).toFixed(1)} MB`; bar.style.width = Math.min(95, m.got / EST * 100) + '%'; }
+    else if (m.type === 'parsing') { $('stMsg').textContent = `Reading ${(m.got / 1e6).toFixed(1)} MB of station data…`; bar.style.width = '97%'; }
+    else if (m.type === 'done') { w.terminate(); done(m.stations); }
+    else { w.terminate(); fail(m.message); }
+  };
+  w.onerror = (e) => { w.terminate(); fail(e.message || 'worker error'); };
+  w.postMessage(API.stations);
+}
+function drawAll() {
+  allLayer.clearLayers();
+  for (const s of state.stations) L.circleMarker([s.lat, s.lon], { radius: 5, weight: 2, color: '#fff', fillColor: '#2c5a47', fillOpacity: 1, interactive: false }).addTo(allLayer);
+}
+function dist(s) { // metres, haversine
+  const R = 6371e3, r = Math.PI / 180, dLat = (s.lat - state.lat) * r, dLon = (s.lon - state.lon) * r;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(state.lat * r) * Math.cos(s.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+const fmtDist = (m) => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(m < 10000 ? 1 : 0) + ' km';
+let nearest = [];
+function showNearest(fit) {
+  if (!state.stations) return;
+  $('stState').hidden = true;
+  nearest = state.stations.map((s) => [dist(s), s]).sort((a, b) => a[0] - b[0]).slice(0, 5);
+  nearLayer.clearLayers();
+  nearest.forEach(([, s], i) => {
+    L.marker([s.lat, s.lon], { zIndexOffset: 500 - i, title: s.name, keyboard: false,
+      icon: L.divIcon({ className: '', html: `<div class="npin">${i + 1}</div>`, iconSize: [40, 40], iconAnchor: [20, 20] }) })
+      .on('click', () => mark(i)).addTo(nearLayer);
+  });
+  $('stList').innerHTML = nearest.map(([d, s], i) => `<li><button type="button" data-i="${i}" data-live title="${esc(s.name + ', ' + s.addr)}">
+    <span class="n">${i + 1}</span><span class="nm">${esc(s.name)}</span><span class="km">${fmtDist(d)}</span>
+    <span class="tg">${esc([s.kw ? s.kw + ' kW' : '', s.n + ' point' + (s.n > 1 ? 's' : ''), s.plugs[0] || s.op].filter(Boolean).join(' · '))}</span>
+  </button></li>`).join('');
+  if (fit && nearest.length) map.fitBounds(L.latLngBounds([[state.lat, state.lon], ...nearest.map(([, s]) => [s.lat, s.lon])]), { padding: [50, 50], maxZoom: 16 });
+}
+function mark(i) { $('stList').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.i === i)); }
+$('stList').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-i]'); if (!b) return;
+  const i = +b.dataset.i, [, s] = nearest[i];
+  mark(i);
+  map.setView([s.lat, s.lon], Math.max(map.getZoom(), 17));
+});
+
+// ---------------------------------------------------------------- place
+let wxTimer;
+function setPlace(lat, lon, label) {
+  Object.assign(state, { lat, lon, label });
+  $('placeName').textContent = label;
+  me.setLatLng([lat, lon]);
+  showNearest(true);
+  clearTimeout(wxTimer); wxTimer = setTimeout(loadWeather, 400);
+}
+$('locate').addEventListener('click', () => {
+  const b = $('locate');
+  if (!navigator.geolocation) { b.textContent = 'No location'; return; }
+  b.disabled = true; b.textContent = 'Finding you…';
+  navigator.geolocation.getCurrentPosition(
+    (p) => { b.disabled = false; b.textContent = 'My location'; setPlace(p.coords.latitude, p.coords.longitude, 'you'); },
+    () => { b.disabled = false; b.textContent = 'Location blocked'; },
+    { enableHighAccuracy: true, timeout: 12000 });
+});
+
+// ---------------------------------------------------------------- weather
+let wx = null;
+async function loadWeather() {
+  $('wxSub').className = 'sub'; $('wxSub').textContent = `Open-Meteo, 7 days, ${state.label}`;
+  try {
+    const d = (await getJSON(API.wx(state.lat, state.lon))).daily;
+    wx = d.time.map((t, i) => ({ t, max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], rain: d.precipitation_sum[i] }));
+    const t = wx[0];
+    $('wxMax').textContent = Math.round(t.max) + '°';
+    $('wxMin').textContent = Math.round(t.min) + '°';
+    $('wxRain').textContent = (t.rain ?? 0).toFixed(1) + ' mm';
+    drawChart();
+  } catch (e) {
+    $('wxSub').className = 'sub err'; $('wxSub').textContent = 'Weather could not be loaded (' + e.message + ')';
+  }
+}
+function drawChart() {
+  if (!wx || !window.Highcharts) return;
+  const ink = css('--ink'), mut = css('--mut'), acc = css('--accent');
+  const days = wx.map((d) => new Date(d.t + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2));
+  $('wdays').innerHTML = days.map((d, i) => `<span${i ? '' : ' style="color:var(--accent)"'}>${esc(d)}</span>`).join('');
+  Highcharts.chart('wchart', {
+    chart: { width: 300, height: 140, backgroundColor: 'transparent', animation: false, style: { fontFamily: 'Outfit, system-ui, sans-serif' }, spacing: [4, 0, 0, 0], margin: [4, 0, 0, 0] },
+    title: { text: null }, credits: { enabled: false }, legend: { enabled: false }, tooltip: { enabled: false }, accessibility: { enabled: false },
+    xAxis: { categories: days, lineWidth: 0, tickLength: 0, labels: { enabled: false } },
+    yAxis: [
+      { title: { text: null }, gridLineWidth: 0, labels: { enabled: false } },
+      { title: { text: null }, opposite: true, min: 0, softMax: 6, gridLineWidth: 0, labels: { enabled: false } }
+    ],
+    plotOptions: { series: { animation: false, enableMouseTracking: false, states: { hover: { enabled: false } } } },
+    series: [
+      { name: 'Rain', type: 'column', yAxis: 1, data: wx.map((d) => d.rain), color: ink, opacity: .22, borderWidth: 0, pointPadding: 0.04, groupPadding: 0.04 },
+      { name: 'Temperature', type: 'columnrange', yAxis: 0, data: wx.map((d) => [d.min, d.max]), color: acc, borderWidth: 0, pointWidth: 22 }
+    ]
+  });
+}
+document.addEventListener('yarnchange', drawChart);
+
+// ---------------------------------------------------------------- bitcoin
+const chf = new Intl.NumberFormat('de-CH', { style: 'currency', currency: 'CHF', maximumFractionDigits: 0 });
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+async function loadBtc() {
+  try {
+    const p = (await getJSON(API.btc)).bitcoin;
+    $('btcChf').textContent = chf.format(p.chf);
+    $('btcUsd').textContent = usd.format(p.usd);
+    const c = p.chf_24h_change;
+    if (typeof c === 'number') { $('btcChg').hidden = false; $('btcChg').textContent = (c >= 0 ? '▲ ' : '▼ ') + Math.abs(c).toFixed(2) + ' % in 24 h'; }
+    $('btcTime').className = 'sub'; $('btcTime').textContent = 'Updated ' + time(p.last_updated_at ? new Date(p.last_updated_at * 1000) : new Date());
+  } catch (e) {
+    $('btcTime').className = 'sub err'; $('btcTime').textContent = 'Price not loaded (' + e.message + ')';
+  }
+}
+setInterval(() => { if (!document.hidden) loadBtc(); }, 60000);
+
+// ---------------------------------------------------------------- cat
+// The picture is fetched as data, so the knitting may read it.
+let catUrl = null;
+async function loadCat() {
+  const b = $('catNew'); b.disabled = true;
+  try {
+    const [c] = await getJSON(API.cat);
+    // cdn2.thecatapi.com sends no CORS header, so the picture comes through wsrv.nl, an open image proxy that does.
+    // Without CORS the canvas may not read the picture, and the cat could not be knitted.
+    const tries = [c.url, 'https://wsrv.nl/?url=' + encodeURIComponent(c.url) + '&w=800&output=jpg'];
+    let src = null;
+    for (const u of tries) {
+      try { const r = await fetch(u); if (!r.ok) continue; src = URL.createObjectURL(await r.blob()); break; } catch (e) { /* next */ }
+    }
+    if (!src) throw new Error('no CORS copy of the picture');
+    const img = $('catImg');
+    await new Promise((ok, no) => {
+      img.onload = ok; img.onerror = no;
+      img.src = src;
+    });
+    if (catUrl) URL.revokeObjectURL(catUrl); catUrl = src;
+    img.hidden = false; $('catMsg').hidden = true;
+  } catch (e) {
+    $('catMsg').hidden = false; $('catMsg').className = 'err'; $('catMsg').textContent = 'This cat would not come. Try another.';
+  } finally { b.disabled = false; }
+}
+$('catNew').addEventListener('click', loadCat);
+
+// ---------------------------------------------------------------- start
+loadWeather(); loadBtc(); loadCat(); loadStations();
+}
+</script>
+</body>
+</html>
