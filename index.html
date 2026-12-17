@@ -22,6 +22,7 @@ body { background: var(--table); overflow: hidden; font-family: 'Outfit', ui-rou
 #page { width: 100%; height: 100%; position: relative; overflow: hidden; }
 #page.flat { position: fixed; inset: 0; }
 #mount { position: absolute; left: 0; top: 0; }
+#mount:not(.ready), #sheet:not(.ready) { visibility: hidden; } /* shown once scaled, so nothing jumps (CLS) */
 #card {
   --bg: #efe4cc; --ink: #1f3157; --accent: #c63f2c;
   --panel: color-mix(in srgb, var(--ink) 8%, var(--bg)); --mut: color-mix(in srgb, var(--ink) 74%, var(--bg));
@@ -319,9 +320,6 @@ body.inked #credits, body.inked #left { opacity: 0; pointer-events: none; }
   <p id="hint" class="corner">Click the map to search there. Pull the thread to unravel.</p>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="https://code.highcharts.com/11.4.8/highcharts.js"></script>
-<script src="https://code.highcharts.com/11.4.8/highcharts-more.js"></script>
 <script>// Shaders, from the Knitted Page.
 const GLSL_COMMON = `#version 300 es
 precision highp float;
@@ -802,7 +800,7 @@ if (!gl || (!HAS_SUB && !HAS_IMG)) {
     const w = innerWidth, h = innerHeight, mx = Math.max(16, w * 0.03), mt = Math.max(16, h * 0.03), mb = Math.max(64, h * 0.08);
     const z = Math.max(0.2, Math.min((w - 2 * mx) / (COLS * DW), (h - mt - mb) / (ROWS * DH)));
     mount.style.left = Math.round((w - COLS * DW * z) / 2) + 'px'; mount.style.top = Math.round(mt + (h - mt - mb - ROWS * DH * z) / 2) + 'px';
-    card.style.zoom = String(z);
+    card.style.zoom = String(z); mount.classList.add('ready');
     window.dispatchEvent(new Event('cardresize'));
   };
   addEventListener('resize', fit); fit();
@@ -887,7 +885,7 @@ try { if (canvas.updateElementGeometry) canvas.updateElementGeometry(page, { can
 
 // ------------------------------------------------------------------ clock
 let tNow = 0, lastReal = performance.now();
-let awake = 0;
+let awake = 0, realDt = 0;
 function wake() { awake = 3; }
 
 // ------------------------------------------------------------------ reading the page into stitches
@@ -1087,7 +1085,7 @@ function layout() {
   S.z = Math.max(0.2, Math.min((S.w - 2 * mx) / (COLS * DW), (S.h - mt - mb) / (ROWS * DH)));
   S.cw = COLS * DW * S.z; S.ch = ROWS * DH * S.z; S.W = DW * S.z; S.H = DH * S.z; S.T = TABLE * S.z;
   S.cx = Math.round((S.w - S.cw) / 2); S.cy = Math.round(mt + (S.h - mt - mb - S.ch) / 2);
-  mount.style.left = S.cx + 'px'; mount.style.top = S.cy + 'px'; card.style.zoom = String(S.z);
+  mount.style.left = S.cx + 'px'; mount.style.top = S.cy + 'px'; card.style.zoom = String(S.z); mount.classList.add('ready');
   const tw = Math.min(4096, Math.max(256, Math.round(S.w * 2))), th = Math.max(1, Math.round(S.h * tw / S.w));
   allocPage(tw, th);
   allocScene();
@@ -1209,8 +1207,9 @@ function update(dt) {
     sceneDirty = true;
   }
   if (K.mode === 'intro') {
-    K.introT += dt;
-    K.speed = Math.max(300, K.U / 0.50); K.U = Math.max(0, K.U - K.speed * dt);
+    const idt = Math.max(dt, Math.min(0.25, realDt));   // real time, so a slow device does not stretch the intro
+    K.introT += idt;
+    K.speed = Math.max(300, K.U / 0.50); K.U = Math.max(0, K.U - K.speed * idt);
     const u = ease(K.introT / 2.5), kp = stitchPos(K.U);
     K.cam.z = 1 + 2.3 * (1 - u) * (1 - u);
     const fx = S.cx + S.cw * 0.40, fy = kp[1] + S.H * 4;
@@ -1411,6 +1410,7 @@ function frame(ms) {
   if (TEST.manual) return;
   if (awake <= 0 && !sceneDirty && !pageFresh) return;
   awake--;
+  realDt = real / 1000;
   const heavy = tick(Math.min(0.05, Math.max(0.001, real / 1000)));
   // if full-size frames come slowly, draw the scene a little smaller; the canvas itself keeps its size
   frames++;
@@ -1443,6 +1443,10 @@ window.__knit = {
 })();
 </script>
 
+<!-- the map and the chart libraries come after the knitting engine, which does not need them -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://code.highcharts.com/11.4.8/highcharts.js"></script>
+<script src="https://code.highcharts.com/11.4.8/highcharts-more.js"></script>
 <script>
 // The dashboard itself: plain DOM. The knitting reads whatever it shows.
 {
@@ -1986,6 +1990,7 @@ function layoutPaper() {
   let z = (w - 2 * m) / DW;
   if (!tall) z = Math.min(z, Math.max((h - 64) / DH, Math.min(z, 0.62)));
   paper.style.zoom = String(Math.max(0.3, z));
+  sheet.classList.add('ready');
 }
 
 // ------------------------------------------------------------------ without HTML-in-Canvas: the same form, revealed by a plain wipe
