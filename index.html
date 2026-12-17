@@ -22,7 +22,7 @@ body { background: var(--table); overflow: hidden; font-family: 'Outfit', ui-rou
 #page { width: 100%; height: 100%; position: relative; overflow: hidden; }
 #page.flat { position: fixed; inset: 0; }
 #mount { position: absolute; left: 0; top: 0; }
-#mount:not(.ready), #sheet:not(.ready) { visibility: hidden; } /* shown once scaled, so nothing jumps (CLS) */
+#mount:not(.ready), #sheet:not(.ready) { visibility: hidden; } /* the card shows once scaled (no jump), the form once someone heads for it (no late LCP) */
 #card {
   --bg: #efe4cc; --ink: #1f3157; --accent: #c63f2c;
   --panel: color-mix(in srgb, var(--ink) 8%, var(--bg)); --mut: color-mix(in srgb, var(--ink) 74%, var(--bg));
@@ -1820,8 +1820,10 @@ const FLAT = !gl || !(HAS_SUB || HAS_IMG) || !FLOAT;
 // ------------------------------------------------------------------ the two pages and the way between them
 // P is where we are (0 the knitting, 1 the form), goal where we are heading. Wheel, keys, swipes and the button move goal.
 let P = 0, goal = 0, snapT = 0, live = false, kick = () => {}, settle = () => {};
-if (/bewerbung/.test(HASH)) P = goal = 1;
-function setGoal(g) { goal = Math.max(0, Math.min(1, g)); kick(); }
+// the form stays invisible until someone heads for it: laid out all along, so it does not jump, and not counted as the first page's largest paint
+const showSheet = () => sheet.classList.add('ready');
+if (/bewerbung/.test(HASH)) { P = goal = 1; showSheet(); }
+function setGoal(g) { goal = Math.max(0, Math.min(1, g)); if (goal > 0) showSheet(); kick(); }
 function go(to) { clearTimeout(snapT); setGoal(to); }
 // a wheel or swipe gesture: scrub while it lasts; at its end, carry on if it went far enough, otherwise fall back
 let gest = null;
@@ -1990,7 +1992,6 @@ function layoutPaper() {
   let z = (w - 2 * m) / DW;
   if (!tall) z = Math.min(z, Math.max((h - 64) / DH, Math.min(z, 0.62)));
   paper.style.zoom = String(Math.max(0.3, z));
-  sheet.classList.add('ready');
 }
 
 // ------------------------------------------------------------------ without HTML-in-Canvas: the same form, revealed by a plain wipe
@@ -2327,7 +2328,7 @@ chrome();
 if (P > 0) wake(2);
 window.__ink = {
   get P() { return P; }, get goal() { return goal; }, get live() { return live; }, get pageReady() { return pageReady; }, get pageErr() { return pageErr; },
-  go, settle, hold(v) { P = goal = v; wake(3); }, glError() { return gl.getError(); }, api: HAS_SUB ? 'texElementSubImage2D' : 'texElementImage2D',
+  go, settle, hold(v) { P = goal = v; if (v > 0) showSheet(); wake(3); }, glError() { return gl.getError(); }, api: HAS_SUB ? 'texElementSubImage2D' : 'texElementImage2D',
   sample(x, y) { // css px → the map's offset there, in css px (for tests)
     const px = new Float32Array(4); gl.bindFramebuffer(gl.FRAMEBUFFER, map.r.f);
     gl.readPixels(Math.floor(x / cssW * simW), Math.floor((1 - y / cssH) * simH), 1, 1, gl.RGBA, gl.FLOAT, px);
